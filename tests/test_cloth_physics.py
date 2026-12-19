@@ -18,6 +18,23 @@ MODEL = ROOT / 'game_files/decompressed/KB/chara/chr100/chr100'
 
 
 class ClothPhysicsTests(unittest.TestCase):
+    @unittest.skipUnless(MODEL.exists() and (ROOT / 'output/research/motion-names/EBOOT.elf').exists(),
+                         'requires local PS3 assets')
+    def test_master_rig_cells_include_virtual_tips_and_use_source_strides(self):
+        from tools.conversion.player_softbody import DEFAULT_ELF, decode_profile
+        profile = decode_profile(MODEL, MODEL.with_suffix('.resource_29509cc1'),
+                                 MODEL.with_suffix('.resource_d778dd04'), DEFAULT_ELF)
+        self.assertEqual(len(profile['groups']), 9)
+        self.assertEqual(len(profile['collisions']), 18)
+        hair, hip, cape = (profile['groups'][i] for i in (0, 7, 8))
+        self.assertEqual(hair['columns'], [[194]])
+        self.assertAlmostEqual(hair['cell_mass'], 0.3 / 2)
+        self.assertEqual(hip['radius'], [0, 1, 2, 3, 3, 1] + [0, 1.5, 2, 3, 3, 1] * 2)
+        self.assertEqual(cape['radius'], [4, 4, 2, 5, 5, 5, 5, 0, 0] * 3)
+        self.assertAlmostEqual(cape['cell_mass'], 0.3 / 27)
+        self.assertEqual(cape['warmup_steps'], 201)
+        self.assertEqual(cape['collision_ids'], list(range(15)))
+
     @unittest.skipUnless(MODEL.exists(), 'requires local game corpus')
     def test_source_values_and_cloth_collision_domains(self):
         skeleton = decode_skinned_skeleton(MODEL.read_bytes())

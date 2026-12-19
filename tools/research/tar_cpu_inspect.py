@@ -50,6 +50,29 @@ def inspect(data):
                      'transition_feather':0x9437c,'transition_slope':0x94390,
                      'tar_phong_exponent_branch0':0x94580,'tar_edge_specular_branch0':0x94584}.items():
         evidence[label]=dict(value=memory.toc_float(pc,toc),ppu_address=f'0x{pc:x}')
+    # KbTarModel program selection. Protect the preview mapping against
+    # silently treating a different executable as the examined disc build.
+    dispatch = {
+        0x96964: 0x817C013C,  # lwz r11,316(r28), material feature key
+        0x968BC: 0x55600294,  # mask 0x00200000
+        0x968C8: 0x801D0268,  # object flag at +616
+        0x968D0: 0x419E07C8,  # zero branches to 0x97098
+        0x970A0: 0x3D205555,  # signed division by three
+        0x970A4: 0x817C0180,  # lwz r11,384(r28), parameter word 15
+        0x970AC: 0x61295556,
+        0x970B4: 0x7D2B4896,
+        0x970B8: 0x7CAA4850,
+        0x970BC: 0x54A0083C,
+        0x970C0: 0x7C002A14,
+        0x970C4: 0x7CA05850,  # r5 = selector % 3 for nonnegative selectors
+        0x970DC: 0x38A50001,  # weighted pass base
+        0x97164: 0x38A50004,  # rigid pass base
+        0x43B708: 0x8016013C,
+        0x43B70C: 0x54000294,  # same feature gates waterwave_n2
+    }
+    for pc, expected in dispatch.items():
+        if memory.word(pc) != expected:
+            raise ValueError(f'unexpected tar dispatch at 0x{pc:x}; different build')
     bindings=[]
     for texture,sampler,pc,slot,handle in [
         ('waterwave_n2','textureSamplerTar',0x43b730,0xd34,0xb94),
@@ -63,6 +86,8 @@ def inspect(data):
         bindings.append(dict(resource='KB/texture/'+texture,sampler=sampler,
                              ppu_address=f'0x{pc:x}',conditional=texture!='waterwave_n2'))
     return dict(elf_sha256=hashlib.sha256(data).hexdigest(),constants=evidence,bindings=bindings,
+                dispatch=dict(checked_instructions=len(dispatch), selector_word=15,
+                              non_progressive_pass_bases=[1, 4], progressive_passes=[0, 7]),
                 limitations=['flow rates are constructor defaults; map/runtime overrides remain possible',
                              'transition feather/slope belong to the engine transition branch; not a proven PV curve',
                              'tar Phong settings have additional material-selector branches',

@@ -177,7 +177,12 @@ bracelets are split by their authored positive/negative X geometry and follow
 bones 13/43. This is a preview attachment reconstruction, not a recovered complete
 cinematic cloth/accessory simulation.
 
-Godot exports also write a `spring_bone_chains` profile in each chr1xx material
+The [master physics profile](../research/PLAYER_CLOTH_PHYSICS.md) replaces
+per-costume simulation when the PS3 profile is installed.
+
+#### Legacy per-body export
+
+Legacy Godot exports also write a `spring_bone_chains` profile in each chr1xx material
 manifest. On reimport, `assign_materials.gd` adds a `MajinSecondaryMotion`
 SpringBoneSimulator3D under the skeleton (Godot 4.4+). The profile includes the
 two hair chains, three upper cloth/cape chains, lower cloth panels and leg

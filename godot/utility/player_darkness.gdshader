@@ -18,6 +18,7 @@ uniform bool use_scene_lights = false;
 varying float fragment_utility;
 varying float fragment_fog;
 // Inputs equivalent to the original frame uniforms. World distances use meters.
+uniform bool tar_model_space = false;
 uniform int tar_variant : hint_range(0, 7) = 0;
 uniform bool use_env_cube_texture = false;
 uniform vec3 hemisphere_axis = vec3(0.0, -1.0, 0.0);
@@ -40,6 +41,8 @@ uniform bool normal_texture_y_converted = false;
 uniform bool use_utility_texture = false;
 uniform bool use_env_sphere_texture = false;
 uniform bool use_tar_normal_texture = false;
+// Standalone preview only. Player equipment supplies its own per-instance phase.
+uniform float tar_flow_speed = 0.0;
 uniform bool use_tar_noise_texture = false;
 uniform float roughness : hint_range(0.0, 1.0) = 0.3;
 uniform float specular : hint_range(0.0, 1.0) = 0.5;
@@ -51,6 +54,8 @@ instance uniform vec3 tar_hp = vec3(1.0, 1.0, 1.0);
 instance uniform vec4 tar_color : source_color = vec4(0.02, 0.015, 0.025, 1.0);
 // Godot overlay depth separation, in meters; zero preserves source projection.
 instance uniform float tar_depth_bias = 0.0;
+instance uniform vec3 tar_root_local = vec3(0.0);
+instance uniform vec4 tar_inverse_rotation = vec4(0.0, 0.0, 0.0, 1.0);
 instance uniform vec3 tar_root_world = vec3(0.0);
 instance uniform vec4 tar_uv_offset = vec4(0.0);
 instance uniform float tar_normal_strength = 1.0;
@@ -83,6 +88,11 @@ float source_angle(vec2 n) {
     return angle;
 }
 
+vec3 undo_root_rotation(vec3 v) {
+    vec4 q = tar_inverse_rotation;
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
 void vertex() {
     // Separate almost coincident clean/tar surfaces without inflating the
     // silhouette or changing the original position used by UVs and lighting.
@@ -94,7 +104,9 @@ void vertex() {
     POSITION = clip_position;
     // Exported models use meters; the source UV equation used centimeters.
     vec3 position_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-    vec3 p = (position_world - tar_root_world) * 100.0;
+    // Standalone meshes have no player controller updating tar_root_world.
+    // Keep skin deformation in the projection and world space in the lighting.
+    vec3 p = (tar_model_space ? undo_root_rotation(VERTEX - tar_root_local) : position_world - tar_root_world) * 100.0;
     vec3 n = normalize(MODEL_NORMAL_MATRIX * NORMAL);
     vec3 t = normalize((MODEL_MATRIX * vec4(TANGENT, 0.0)).xyz) * mat_param1.z;
     vec3 b = normalize((MODEL_MATRIX * vec4(BINORMAL, 0.0)).xyz) * mat_param1.w;
@@ -106,8 +118,9 @@ void vertex() {
     source_point1 = tangent_vector((point_light_position[1]-position_world)*100.0,t,b,n);
     source_point2 = tangent_vector((point_light_position[2]-position_world)*100.0,t,b,n);
     tar_uv = vec2(0.012500000186264515*(p.x+p.z)
-        + (3.1414999961853027+source_angle(n.xz))*0.31831926107406616,
+        + (3.1414999961853027+source_angle(tar_model_space ? undo_root_rotation(NORMAL).xz : n.xz))*0.31831926107406616,
         p.y*0.03333333507180214) + tar_uv_offset.zw;
+    tar_uv.y += TIME * tar_flow_speed;
     if (tar_variant == 3 || tar_variant == 6) { tar_uv = UV; }
 }
 

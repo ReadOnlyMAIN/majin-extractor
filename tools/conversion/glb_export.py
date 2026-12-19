@@ -470,7 +470,7 @@ def _inverse_rigid_matrix_column_major(matrix):
 
 def write_skinned_glb(path, vertices, mesh_parts, materials, skeleton,
                       object_name, scale, image_data=None, roughness=None,
-                      animations=None):
+                      animations=None, effects=None):
     """Write one skinned glTF mesh with joints, weights and bind matrices."""
     if not vertices or not mesh_parts or not skeleton.get('joints'):
         raise ValueError('Skinned GLB requires vertices, triangles, and joints.')
@@ -762,6 +762,9 @@ def write_skinned_glb(path, vertices, mesh_parts, materials, skeleton,
         if gltf_animation['channels']:
             doc.setdefault('animations', []).append(gltf_animation)
     doc['buffers'] = [{'byteLength': len(binary)}]
+    if effects:
+        # Keep the GLB source identity tied to the import-time PS3 table.
+        doc["asset"]["extras"] = {"mod_tentacle": effects, "tentacle_root_track": "input"}
     json_bytes = json.dumps(doc, separators=(',', ':'), allow_nan=False).encode('utf-8')
     json_bytes += b' ' * (-len(json_bytes) % 4)
     binary.extend(b'\0' * (-len(binary) % 4))

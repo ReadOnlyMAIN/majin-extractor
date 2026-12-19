@@ -96,6 +96,9 @@ def main():
         "--ik", choices=("bake", "off"), default="bake",
         help="Bake flag-declared two-bone IK into GLB joint rotations (default: bake).",
     )
+    ap.add_argument("--master-softbody", action="store_true",
+                     help="CHR1 uses the shared master-rig SSR profile instead of per-costume modifiers.")
+    ap.add_argument("--ps3-elf", type=Path, help="Extract ModTentacle for the selected character from this ELF.")
     ap.add_argument(
         "--animation-frame-rate",
         type=float,

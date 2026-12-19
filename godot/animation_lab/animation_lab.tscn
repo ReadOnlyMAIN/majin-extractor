@@ -93,6 +93,30 @@ placeholder_text = "Filter animations…"
 layout_mode = 2
 text = "Show unnamed segments"
 
+[node name="TarPreview" type="HBoxContainer" parent="UI/Panel/Scroll/Margin/Controls"]
+visible = false
+layout_mode = 2
+
+[node name="Tentacles" type="CheckButton" parent="UI/Panel/Scroll/Margin/Controls/TarPreview"]
+layout_mode = 2
+text = "Tentacles"
+tooltip_text = "PS3 ModTentacle on implicit tracks"
+button_pressed = true
+
+[node name="Fast" type="CheckButton" parent="UI/Panel/Scroll/Margin/Controls/TarPreview"]
+layout_mode = 2
+text = "Fast"
+tooltip_text = "Select the second speed from the PS3 table"
+
+[node name="Flow" type="SpinBox" parent="UI/Panel/Scroll/Margin/Controls/TarPreview"]
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Tar flow in UV cycles per second. Constructor value 0.006"
+step = 0.001
+max_value = 1.0
+value = 0.006
+prefix = "Flow "
+
 [node name="Animations" type="ItemList" parent="UI/Panel/Scroll/Margin/Controls" unique_id=1425641310]
 custom_minimum_size = Vector2(320, 120)
 layout_mode = 2

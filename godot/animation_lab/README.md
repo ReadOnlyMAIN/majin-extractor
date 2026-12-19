@@ -7,7 +7,7 @@ The reusable custom theme is `theme.tres`.
 
 The viewer recursively discovers imported `.glb` scenes under
 `res://original_files/decoded/chara/`. The root node exposes
-`characters_directory` and `initial_character` in the Inspector. `chr301` is
+`characters_directory` and `initial_character` in the Inspector. `chr300` is
 the initial example when present; other projects fall back to their first GLB.
 An idle/boredom clip is preferred when available. Newly exported characters
 appear after the editor imports them and **Refresh characters** is
@@ -70,9 +70,11 @@ camera displacement was zero with follow off and 0.52065 m with follow on for
 the sampled walking pose. The final run produced no game errors. These are
 viewer checks, not proof of fidelity for every source animation.
 
-The player has one `chr1` entry backed by `chara/chr1.tscn`, selected initially
-when available. Individual chr1xx/chr72x/chr74x packages, except chr100, are hidden from the
-character dropdown. The right panel provides **Body costume**, **Head accessory**,
+The picker includes each imported CHR model, including equipment and costume
+pieces. Select the assembled chr1 or chr2 scene for customization and shared
+animations. Standalone parts can have no animation tracks. ResourceLoader
+resolves the original scene names inside exported packs.
+The right panel provides **Body costume**, **Head accessory**,
 **Bracelets**, and a **Cinematic rendering** switch enabled by default.
 
 The switch loads the complete cinematic or gameplay body for the same costume.
@@ -179,3 +181,38 @@ transforms match at three clip times on chr300–303 and for all five chr1
 right-hand items across eleven costumes in both rendering modes (110 cases).
 The final run has no game errors. These checks validate attachment to the authored
 grip frames, not every source animation's fidelity.
+
+## PS3 ModTentacle import (Godot 4.8)
+
+From the extractor root, with Pillow installed, run
+
+```sh
+python3 -m tools.conversion.import_ps3_characters 300 301 303 370 \
+  --packages game_files/package/PS3_GAME/USRDIR/finalizedPS3/KB/package \
+  --elf output/research/motion-names/EBOOT.elf \
+  --project output/ps3-lab --godot /path/to/godot
+```
+
+Open `output/ps3-lab/project.godot` and press F5. Point `--project` at an
+existing Godot project to update the selected characters, shared tar textures
+and utility scripts. Existing custom labs keep their UI. Open their Animation
+Lab with F6 and select the desired character. The modifier belongs to the
+imported skeleton and follows AnimationPlayer even outside the lab.
+
+Each run reads the selected chr*.pak archives and static.pak directly.
+Supply the local big-endian ELF matching the build in
+[the analysis](../../research/CHR300_SECONDARY_MOTION.md). The extractor
+checks its SHA-256, follows the character table, validates the bone hierarchy
+and resolves the control opcodes. The .motion.json report records archive and
+ELF hashes, source resource paths, addresses, chains and signed controls.
+tar_globals/bindings.json records the static archive and texture hashes.
+The generated GLB, materials and sidecars are installed after conversion.
+Godot imports textures before scenes. The final headless check loads each
+PackedScene, plays a clip and verifies secondary motion and pause.
+
+The standalone viewer offers Tentacles, Fast and Flow. Fast selects the
+second speed target. The original gameplay triggers and RNG state are
+unavailable, so playback starts at the first speed with a deterministic
+seed. Scrubbing resets the simulation history. The integration uses the
+animation sampling rate as the update clock. Root tracks drive the chain. Explicit tracks on
+downstream bones or helper rotations take priority over procedural motion. Unknown operations remain in the report.

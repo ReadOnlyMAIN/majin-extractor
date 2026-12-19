@@ -43,9 +43,46 @@ func _post_import(scene: Node) -> Object:
 			push_warning("majin_import: unmatched material names: %s" % str(missing.keys()))
 	_setup_humanoid_ik(scene)
 	_setup_spring_bones(scene)
+	_setup_tentacles(scene)
 	if _asset_kind == "instance":
 		_extract_instance_mesh(scene, assignments)
 	return scene
+
+func _setup_tentacles(scene: Node) -> void:
+	var path := get_source_file().get_basename() + ".motion.json"
+	if not FileAccess.file_exists(path):
+		return
+	var report: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not report.has("mod_tentacle") or report.segments.is_empty():
+		return
+	var skeleton := _find_skeleton(scene)
+	if not skeleton:
+		return
+	var modifier = load("res://majin_utility/mod_tentacle.gd").new()
+	modifier.name = "ModTentacle"
+	modifier.parameters = report.mod_tentacle
+	modifier.operations = [] if report.secondary_motion.baked else report.secondary_motion.operations
+	modifier.unit_scale = report.export_scale
+	modifier.frame_rate = report.segments[0].frame_rate
+	for segment in report.segments:
+		var tracks: Dictionary = segment.get("explicit_bone_ids", {})
+		if not tracks.has_all(["translation", "rotation", "scale"]):
+			continue
+		var blocked := []
+		for piece in report.mod_tentacle.pieces:
+			# Authored roots are inputs to the solver, including CHR340.
+			for id in piece.bone_ids.slice(1):
+				if id in tracks.translation or id in tracks.rotation or id in tracks.scale:
+					# Negative keys distinguish pieces from individual helper bones.
+					blocked.append(-1 - int(piece.index))
+					break
+		for op in modifier.operations:
+			if op.target_id in tracks.rotation:
+				blocked.append(int(op.target_id))
+		modifier.clips[segment.name] = blocked
+	skeleton.add_child(modifier)
+	modifier.owner = scene
+
 
 func _find_skeleton(node: Node) -> Skeleton3D:
 	if node is Skeleton3D:

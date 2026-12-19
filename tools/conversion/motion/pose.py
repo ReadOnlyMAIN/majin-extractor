@@ -39,7 +39,12 @@ def decode_transform_clip(package, block, *, skeleton=None,
             raise UnsupportedMotion("DDM and motion skeletons do not match")
         bind_t = [tuple(j['translation']) for j in joints[:reference.bone_count]]
         bind_r = [tuple(j['rotation']) for j in joints[:reference.bone_count]]
-    groups = {(group.joint, group.path): group for group in layout.groups}
+    # Preserve source provenance before baking turns implicit groups into keys.
+    explicit_bone_ids = {
+        path: [reference.bone_ids[group.joint] for group in layout.groups
+               if group.path == path and not group.implicit]
+        for path in ("translation", "rotation", "scale")
+    }
     frames = list(range(decoded.sample_count))
     times = [frame/frame_rate for frame in frames]
     values = {(g.joint, g.path): [] for g in layout.groups}
@@ -92,6 +97,7 @@ def decode_transform_clip(package, block, *, skeleton=None,
                              values=samples, interpolation='LINEAR'))
     return dict(channels=channels, sample_count=decoded.sample_count,
                 duration=times[-1], frame_rate=frame_rate, ik=stats,
+                explicit_bone_ids=explicit_bone_ids,
                 scalar_mapping='compact_trs_program',
                 resampled='source_frame_bake', source_slot=block.slot_index-1,
                 source_block=block.block_index,

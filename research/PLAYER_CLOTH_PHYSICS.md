@@ -1,11 +1,26 @@
 # chr1 cloth physics: observed source data
 
-Source SSR distinguishes
-seven CHAIN groups from two CLOTH groups; those CLOTH groups should be preserved
-as surfaces. The Godot conversion now does this through an approximate XPBD
-grid modifier (`godot/utility/cloth_constraints.gd`), excluding those columns
-from the independent spring simulator. See `godot/README.md` for coefficient
-interpretations, strain limits, collision priority and unmapped table fields.
+Regenerate the CHR1 master profile and runtime scripts from the disc PAKs
+and matching ELF with the following command.
+
+```sh
+python3 -m tools.conversion.player_softbody --project /path/to/majin-godot
+```
+
+The SSR provides seven CHAIN groups and two CLOTH surfaces. The CSR provides
+18 colliders. The Godot modifier runs on the master rig and copies the result
+to the selected costume. Legacy per-body springs are disabled.
+
+## Solver evidence
+
+The PPU passes table offsets +8, +1032 and +2056 at 0xb8196c.
+Instructions at 0xb92f24, 0xb930bc and 0xb93254 step columns by 64 bytes.
+The row count includes one virtual tip (0xb955a0, 0xb87514). Total mass
+is divided among all cells (0xb9219c, 0xb921b4, 0xb83f6c), including
+the pinned first row (0xb9719c, 0xb8ebec). This yields 27 cells for the
+cape and 18 for the hip. Move strength is interpolated as a percentage
+across free rows (0xb93840, 0xb85dc8). The initial second of simulation
+uses 201 cloth steps and 101 chain steps (0xb9f4bc, 0xb9f534, 0xb9f328).
 
 ## Reproducible extraction
 
@@ -74,9 +89,7 @@ Observed cape limit tables include approximately 0, 10, 30, 35, 40 and 90
 degrees; hip tables include 0/90 for twist and 30/90 for angle. Cape radii
 range from 0 to 5 source units, hip radii from 0 to 3. At export scale 0.01,
 the maxima correspond to 5 cm and 3 cm. Zero entries and defaults include
-unused capacity: **the exact active-cell mapping is not yet verified**.
-The observed layout is consistent with a 16-by-16 capacity, but must not be
-flattened directly onto the 15 or 24 source bones without tracing the solver.
+unused capacity. Index each active cell as column × 16 + row.
 Chain blocks additionally carry 16 normal vectors.
 
 ## Derived rest geometry
@@ -96,17 +109,6 @@ particles in addition to the bones.
 
 ## Remaining solver work
 
-To reproduce the original simulation, trace construction and update of
-TaskGxClothBase: cell indexing, pinned particles, longitudinal/transverse/
-diagonal/bending connectivity, coefficient formulas, angular-limit axes,
-time accumulation and collision response. Runtime names include width,
-height, kt, ks and kb, supporting a grid interpretation, but not establishing
-its precise neighbor graph.
-
-A Godot implementation must constrain the columns together while allowing
-bending and controlled deformation. Independent SpringBoneSimulator3D settings
-do not provide that cross-column constraint. An additional constraint solver
-or a dedicated SkeletonModifier3D is needed; directly copying 70/50/50 into
-Godot spring stiffness would not reproduce the original equations.
-
-The existing CSR collision masks remain applicable; see PLAYER_COLLISIONS.md.
+The exact shear and bend connectivity, normals, twist behavior, collision
+response and timing during gameplay still need comparison with a console trace.
+See PLAYER_COLLISIONS.md for mask interpretation.

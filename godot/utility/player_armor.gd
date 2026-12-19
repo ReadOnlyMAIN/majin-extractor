@@ -125,6 +125,7 @@ var _tar_lighting: Dictionary = {}
 
 var _base: Node3D
 var _skeleton: Skeleton3D
+var _softbody: SkeletonModifier3D
 var _pieces: Dictionary = {}
 var _catalog: Dictionary = {}
 
@@ -162,19 +163,20 @@ func _ready() -> void:
 		_base.name = "AnimationRig"
 		add_child(_base)
 	_skeleton = _find_skeleton(_base)
-	# Simulate on each visible body's own bind rig, after _sync_poses(). The
-	# hidden master supplies animation/IK only; simulating it too doubles sway.
-	for modifier in _base.find_children("MajinClothConstraints", "", true, false):
-		modifier.set("active", false)
-	for modifier in _base.find_children("MajinSecondaryMotion", "", true, false):
-		modifier.set("active", false)
-	for modifier in _base.find_children("MajinSpringCollisionUpdate", "", true, false):
-		modifier.set("active", false)
+	_disable_legacy_physics(_base)
 	for mesh in _base.find_children("*", "MeshInstance3D", true, false):
 		mesh.hide()
 	if _skeleton == null:
 		push_error(master + " has no Skeleton3D")
 		return
+	var profile_path := characters_directory.path_join("chr1_softbody.tres")
+	if character_family == "chr1" and ResourceLoader.exists(profile_path) and not Engine.is_editor_hint():
+		var profile := load(profile_path) as Resource
+		_softbody = load(characters_directory.path_join("player_softbody.gd")).new()
+		_softbody.name = "PS3SoftBody"
+		_softbody.profile = profile.get_meta("ps3")
+		_softbody.player = get_animation_player()
+		_skeleton.add_child(_softbody)
 	_skeleton.skeleton_updated.connect(_sync_poses)
 	_equip_body()
 	_equip_accessory("head", head)
@@ -245,6 +247,10 @@ func _remove_piece(key: String) -> void:
 	if _pieces.has(key):
 		var previous: Node = _pieces[key]
 		_pieces.erase(key)
+		# Release instance-owned tar materials while their meshes are still alive.
+		for mesh in previous.find_children("*_darkness", "MeshInstance3D", true, false):
+			for surface in mesh.get_surface_override_material_count():
+				mesh.set_surface_override_material(surface, null)
 		remove_child(previous)
 		previous.queue_free()
 
@@ -304,8 +310,16 @@ func _equip_accessory(slot: String, asset: String) -> void:
 	_sync_poses()
 
 
+func _disable_legacy_physics(piece: Node3D) -> void:
+	for modifier in piece.find_children("*", "SkeletonModifier3D", true, false):
+		if modifier.name in [&"MajinClothConstraints", &"MajinSecondaryMotion", &"MajinSpringCollisionUpdate"]:
+			modifier.active = false
+
+
 func _new_piece(asset: String) -> Node3D:
 	var piece := (load(_catalog[asset]) as PackedScene).instantiate() as Node3D
+	if _softbody:
+		_disable_legacy_physics(piece)
 	for animation in piece.find_children("*", "AnimationPlayer", true, false):
 		animation.active = false
 	return piece

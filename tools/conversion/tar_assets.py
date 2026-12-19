@@ -11,21 +11,13 @@ NAMES = ('waterwave_n2', 'AmbientSphere3', 'noise')
 
 def configure_vector_texture_import(path: Path) -> Path:
     """Keep the source normal's three channels; BC5 would discard source blue."""
-    import re
-    sidecar = Path(str(path) + '.import')
-    content = sidecar.read_text() if sidecar.exists() else '[remap]\nimporter="texture"\ntype="CompressedTexture2D"\n\n[params]\n'
-    if '[params]' not in content:
-        content += '\n[params]\n'
+    try:
+        from .texture_import import configure_texture_import
+    except ImportError:
+        from texture_import import configure_texture_import
     settings = {'compress/mode': '0', 'compress/normal_map': '2',
                 'mipmaps/generate': 'true', 'detect_3d/compress_to': '0'}
-    for key,value in settings.items():
-        pattern = r'^' + re.escape(key) + r'=.*$'
-        if re.search(pattern,content,re.M):
-            content = re.sub(pattern,key+'='+value,content,flags=re.M)
-        else:
-            content = content.replace('[params]', '[params]\n'+key+'='+value,1)
-    sidecar.write_text(content)
-    return sidecar
+    return configure_texture_import(path, settings)
 
 
 def write_tar_globals(kb_root: Path, output_root: Path, static_pak: Path | None = None) -> dict:

@@ -16,7 +16,6 @@ try:
         select_material_slots,
         write_png,
     )
-    from .ddm.materials import is_foliage_render_state
 except ImportError:
     from blend_mask import (
         BLEND_MAP_SIZE,
@@ -26,7 +25,6 @@ except ImportError:
         select_material_slots,
         write_png,
     )
-    from ddm.materials import is_foliage_render_state
 
 GODOT_SHADER_COMMON = """
 // Visual approximation reconstructed from KbBase P31/P33 sampler bindings.
@@ -252,6 +250,7 @@ def write_godot_utility(destination, overwrite=True):
         (ASSIGN_SCRIPT_FILE_NAME, GODOT_ASSIGN_SCRIPT),
         (PLAYER_DARKNESS_SHADER_FILE_NAME, PLAYER_DARKNESS_SHADER),
         (SPRING_COLLISION_SCRIPT_FILE_NAME, SPRING_COLLISION_SCRIPT),
+        ("mod_tentacle.gd", (Path(__file__).resolve().parents[2] / "godot/utility/mod_tentacle.gd").read_text()),
         ("cloth_constraints.gd", (Path(__file__).resolve().parents[2] / "godot/utility/cloth_constraints.gd").read_text()),
     ):
         path = destination / name
@@ -288,6 +287,10 @@ def _requires_custom_shader(material: dict, uniforms: dict, use_blend=False) -> 
 
 
 def _is_double_sided_cutout_foliage(material: dict) -> bool:
+    if __package__:
+        from .ddm.materials import is_foliage_render_state
+    else:
+        from ddm.materials import is_foliage_render_state
     return is_foliage_render_state(material.get("render_state"))
 
 
@@ -783,7 +786,7 @@ def write_godot_material_assets(
             out_dir, material_dir, materials, mesh_parts, vertices, scale, radius,
         )
 
-    if detail_folds is None and vertices and mesh_parts:
+    if asset_kind != "character" and detail_folds is None and vertices and mesh_parts:
         detail_folds = _fold_multipass_details(materials, mesh_parts, vertices)
     detail_folds = detail_folds or []
 
@@ -880,6 +883,21 @@ def write_godot_material_assets(
                 scalars = {}
                 # Original VS/CPU use these feature bits to flip T/B axes.
                 key = int((material.get("render_state") or {}).get("shader_key", "0"), 16)
+                # PPU 0x97098..0x97168 selects 1..3 or 4..6 outside
+                # progression. Both groups share fragment equations in Godot.
+                # Player equipment gets its own UV phase and HP from player_armor.
+                words = material.get("parameter_words")
+                if key & 0x00200000 and words and material.get("standalone_tar"):
+                    scalars["tar_variant"] = 1 + words[15] % 3
+                    if material.get("tar_model_space"):
+                        switches["tar_model_space"] = True
+                        switches["use_scene_lights"] = True
+                    wave = Path("../../tar_globals/waterwave_n2.png")
+                    if (out_dir / wave).is_file() and scalars["tar_variant"] != 3:
+                        uniforms["tar_normal_texture"] = wave.as_posix()
+                        switches["use_tar_normal_texture"] = True
+                        # Constructor default for preview, not a measured game speed.
+                        scalars["tar_flow_speed"] = 0.0 if material.get("runtime_tar_flow") else 0.006
                 vectors["mat_param1"] = [0.5, 0.0, -1.0 if key & 0x80 else 1.0,
                                          -1.0 if key & 0x100 else 1.0]
         if foliage_shader:
@@ -911,6 +929,7 @@ def write_godot_material_assets(
             else None
         )
         bindings.append({
+            **{key: material[key] for key in ("texture_slots", "parameter_words") if key in material},
             "material_index": material["index"],
             "material_name": material.get("name", f'material_{material["index"]}'),
             "material_type": "ShaderMaterial" if custom_shader else "StandardMaterial3D",
@@ -925,6 +944,13 @@ def write_godot_material_assets(
             "detail": material.get("detail"),
             "render_state": material.get("render_state"),
         })
+
+    if asset_kind == "character":
+        try:
+            from .texture_import import configure_cutout_mipmaps
+        except ImportError:
+            from texture_import import configure_cutout_mipmaps
+        configure_cutout_mipmaps(out_dir, bindings)
 
     manifest_path = material_dir / "material_bindings.json"
     manifest_path.write_text(

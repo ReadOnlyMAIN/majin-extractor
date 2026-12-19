@@ -2,7 +2,7 @@ extends Node3D
 ## Node-authored animation viewer. Uses Godot's normal imported PackedScenes.
 
 @export_dir var characters_directory := "res://original_files/decoded/chara"
-@export var initial_character := "chr1"
+@export var initial_character := "chr300"
 
 @onready var model_root: Node3D = $ModelRoot
 @onready var camera: Camera3D = $Camera
@@ -30,6 +30,12 @@ var texture_pack := preload("res://animation_lab/texture_pack.gd").new()
 
 var hand_equipment := preload("res://animation_lab/hand_equipment.gd").new()
 
+@onready var tar_preview: HBoxContainer = controls.get_node("TarPreview")
+@onready var tentacle_toggle: CheckButton = tar_preview.get_node("Tentacles")
+@onready var tar_flow: SpinBox = tar_preview.get_node("Flow")
+@onready var fast_toggle: CheckButton = tar_preview.get_node("Fast")
+var tentacles: SkeletonModifier3D
+
 var model: Node3D
 var player: AnimationPlayer
 var skeleton: Skeleton3D
@@ -50,6 +56,16 @@ var bone_material := StandardMaterial3D.new()
 
 func _ready() -> void:
 	add_child(hand_equipment)
+	tentacle_toggle.toggled.connect(func(enabled: bool):
+		if tentacles:
+			tentacles.enabled = enabled
+			tentacles.reset_motion(player.current_animation_position))
+	fast_toggle.toggled.connect(func(enabled: bool):
+		if tentacles:
+			tentacles.fast = enabled)
+	tar_flow.value_changed.connect(func(value: float):
+		if tentacles:
+			tentacles.flow_rate = value)
 	for hand in ["right", "left"]:
 		equipment.get_node(hand.capitalize() + "Weapon").item_selected.connect(_equip_weapon.bind(hand))
 	texture_pack_toggle.toggled.connect(_apply_texture_pack)
@@ -97,16 +113,12 @@ func _ready() -> void:
 
 
 func _find_glbs(directory: String, result: Array[String]) -> void:
-	var folder := DirAccess.open(directory)
-	if folder == null:
-		return
-	for file in folder.get_files():
-		if file.get_extension().to_lower() == "glb":
-			result.append(directory.path_join(file))
-	for child in folder.get_directories():
-		var costume := child.length() == 6 and child.substr(3).is_valid_int() and (child.begins_with("chr1") or child.begins_with("chr72") or child.begins_with("chr74") or child.begins_with("chr9") or (child.begins_with("chr2") and ResourceLoader.exists(characters_directory.path_join("chr2.tscn"))))
-		if not child.begins_with(".") and not costume:
-			_find_glbs(directory.path_join(child), result)
+	# Resolve imported names in exported packs as well as in the editor.
+	for entry in ResourceLoader.list_directory(directory):
+		if entry.ends_with("/"):
+			_find_glbs(directory.path_join(entry.trim_suffix("/")), result)
+		elif entry.get_extension().to_lower() == "glb":
+			result.append(directory.path_join(entry))
 
 
 func _refresh_characters() -> void:
@@ -119,9 +131,6 @@ func _refresh_characters() -> void:
 		var player_scene := characters_directory.path_join(family + ".tscn")
 		if ResourceLoader.exists(player_scene):
 			paths.append(player_scene)
-	var chr100 := characters_directory.path_join("chr100/chr100.glb")
-	if ResourceLoader.exists(chr100) and not paths.has(chr100):
-		paths.append(chr100)
 	paths.sort()
 	characters.clear()
 	for path in paths:
@@ -144,6 +153,8 @@ func _refresh_characters() -> void:
 
 
 func _clear_model() -> void:
+	tar_preview.hide()
+	tentacles = null
 	hand_equipment.clear()
 	texture_pack.clear()
 	_set_overlay_skeleton(null)
@@ -182,6 +193,13 @@ func _select_character(index: int) -> void:
 	var skeletons := model.find_children("*", "Skeleton3D", true, false)
 	if not skeletons.is_empty():
 		skeleton = skeletons[0] as Skeleton3D
+		tentacles = skeleton.get_node_or_null("ModTentacle")
+		if tentacles:
+			tar_preview.show()
+			tar_flow.visible = not tentacles.tar_meshes.is_empty()
+			tar_flow.set_value_no_signal(tentacles.flow_rate)
+			tentacles.enabled = tentacle_toggle.button_pressed
+			tentacles.fast = fast_toggle.button_pressed
 	if not players.is_empty():
 		player = players[0] as AnimationPlayer
 	var is_player := model.has_method("available_equipment")
@@ -427,6 +445,7 @@ func _select_animation(index: int) -> void:
 	timeline.set_value_no_signal(0.0)
 	player.play(clip)
 	player.advance(0.0)
+	_reset_tar_preview()
 	hand_equipment.update_attachment()
 	_apply_speed()
 	var bone_count := skeleton.get_bone_count() if skeleton != null else 0
@@ -458,6 +477,7 @@ func _restart() -> void:
 	if player != null and clip != &"":
 		player.play(clip)
 		player.seek(0.0, true)
+		_reset_tar_preview()
 		_apply_speed()
 
 
@@ -467,8 +487,14 @@ func _seek(value: float) -> void:
 	if not player.is_playing():
 		player.play(clip)
 	player.seek(value, true)
+	_reset_tar_preview(value)
 	hand_equipment.update_attachment()
 	_apply_speed()
+
+
+func _reset_tar_preview(time := 0.0) -> void:
+	if tentacles:
+		tentacles.reset_motion(time)
 
 
 func _root_position() -> Vector3:
@@ -497,7 +523,7 @@ func _frame_model() -> void:
 	pitch = 0.15
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	_update_tar_lighting()
 	if player != null and clip != &"":
 		if not player.is_playing() and not paused and not scrubbing:

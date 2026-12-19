@@ -137,6 +137,10 @@ variants are reported as `[UNSUPPORTED]`, separately from corrupt data.
 
 ### Animated models and Godot 4
 
+For characters using ModTentacle, follow the [scripted PS3 import](godot/animation_lab/README.md#ps3-modtentacle-import-godot-48).
+It rebuilds selected characters from disc PAKs and the matching local ELF,
+then imports and validates their animated scenes in Godot 4.8.
+
 In VS Code, run **DDM: export model with animations** for one model, or
 **Godot: export selected folder** for a recursive export. Select the input path,
 output directory, animation names/globs (default `all`) and IK mode (default

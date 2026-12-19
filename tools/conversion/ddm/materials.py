@@ -41,7 +41,90 @@ def extract_length_prefixed_strings(data: bytes, end: int):
     return strings
 
 
+def _counted_name(data, offset, end):
+    size = be_u32(data, offset)
+    start = offset + 4
+    stop = start + size
+    if not 1 <= size <= 128 or stop > end or data[stop - 1] != 0:
+        raise ValueError("Invalid character material string")
+    name = data[start:stop - 1].decode("ascii")
+    if name and not SAFE_NAME_RE.fullmatch(name):
+        raise ValueError("Invalid character material name")
+    return name, stop
+
+
+def _character_record(data, offset, end, index):
+    name, cursor = _counted_name(data, offset, end)
+    if not name:
+        raise ValueError("Empty character material name")
+    slots = []
+    for _ in range(4):
+        texture, cursor = _counted_name(data, cursor, end)
+        slots.append(texture)
+        cursor += 32
+    # Eleven opaque bytes, the nine-byte state, then 148 parameter bytes.
+    cursor += 11
+    if cursor + 157 > end:
+        raise ValueError("Truncated character material")
+    mode, key, variant = struct.unpack_from(">BII", data, cursor)
+    state = {
+        "offset": cursor, "mode_value": mode,
+        "mode": MATERIAL_BLEND_MODES.get(mode, "unknown"),
+        "shader_key": f"0x{key:08x}", "variant_word": variant,
+    }
+    cursor += 9
+    values = struct.unpack_from(">11f", data, cursor)
+    # The character table fixes the offset independently of the exponent.
+    # Preserve the raw words even for a zero rig block or an unknown layout.
+    phong = None
+    if (all(map(math.isfinite, values)) and any(values[:3] + values[6:9])
+            and (2 <= values[10] <= 1000 or (values[10] == 0 and not any(values[6:9])))):
+        phong = _phong_fields(cursor, values)
+        # Word 3 can be 6.5. Its role as opacity is unproven for characters.
+        phong["parameter_3"] = phong.pop("diffuse_alpha")
+        phong["unknown_after_diffuse"] = [values[4], be_u32(data, cursor + 20)]
+    estimate = phong_to_pbr_estimate(phong)
+    apply_render_state_pbr_policy(estimate, state)
+    return {
+        "index": index, "name": name, "name_offset": offset,
+        "texture_slots": slots, "texture_references": [s for s in slots if s],
+        "parameter_words": list(struct.unpack_from(">37I", data, cursor)),
+        "render_state": state, "phong": phong, "pbr_estimate": estimate,
+    }, cursor + 148
+
+
+def parse_character_materials(data: bytes, end: int, expected_count: int):
+    """Match one complete table ending at the skinned geometry boundary."""
+    if not 0 < end <= len(data) or not 1 <= expected_count <= end // 321:
+        return []
+    token = struct.pack(">I", expected_count)
+    match = None
+    start = data.find(token, 0, end)
+    while start >= 0:
+        cursor = start + 4
+        records = []
+        try:
+            for index in range(expected_count):
+                record, cursor = _character_record(data, cursor, end, index)
+                records.append(record)
+        except (ValueError, struct.error):
+            pass
+        else:
+            if cursor == end:
+                if match is not None:
+                    raise ValueError("Ambiguous character material table")
+                match = records
+        start = data.find(token, start + 1, end)
+    return match or []
+
+
 def parse_materials(data: bytes, end: int, expected_count: int):
+    """Prefer a complete character table when the caller has no layout hint."""
+    return (parse_character_materials(data, end, expected_count)
+            or parse_legacy_materials(data, end, expected_count))
+
+
+def parse_legacy_materials(data: bytes, end: int, expected_count: int):
     """Parse the observed material-name/texture-reference string skeleton.
 
     A material name is immediately followed by its first texture string. The
@@ -308,6 +391,10 @@ def find_phong_parameters(data: bytes, start: int, end: int):
         return None
 
     _, offset, values = min(candidates, key=lambda candidate: candidate[0])
+    return _phong_fields(offset, values)
+
+
+def _phong_fields(offset, values):
     return {
         "offset": offset,
         "diffuse": list(values[0:3]),
@@ -599,7 +686,7 @@ def convert_xet_texture(source: Path, destination: Path):
     try:
         from PIL import Image
         try:
-            from . import xet_to_png as xet
+            from .. import xet_to_png as xet
         except ImportError:
             import xet_to_png as xet
     except ImportError as exc:
@@ -769,7 +856,10 @@ def resolve_material_textures(materials, model_path, out_dir, texture_root=None)
     )
     for material in materials:
         textures = []
-        for slot, reference in enumerate(material["texture_references"]):
+        references = material.get("texture_slots", material["texture_references"])
+        for slot, reference in enumerate(references):
+            if not reference:
+                continue
             source = resolve_texture_path(
                 reference, model_path, texture_root, recursive_index,
             )
@@ -793,7 +883,20 @@ def resolve_material_textures(materials, model_path, out_dir, texture_root=None)
                 texture["output"] = cached["output"].relative_to(out_dir).as_posix()
                 texture["conversion"] = cached["conversion"]
             textures.append(texture)
-        classify_material_textures(textures)
+        if "texture_slots" not in material:
+            classify_material_textures(textures)
+        else:
+            # Empty samplers occupy a full entry. Keep the physical indices
+            # even for names such as chr140_u_02 and chr746_f_01.
+            for texture in textures:
+                if not texture["conversion"]:
+                    continue
+                slot = texture["slot"]
+                if slot == 3 and not re.search(r"_f_?\d*$", texture["reference"], re.I):
+                    texture["role_source"] = "unverified_environment_layout"
+                    continue
+                texture["role"] = ("diffuse", "utility_mask", "normal", "matcap")[slot]
+                texture["role_source"] = "character_slot"
         material["textures"] = textures
     return materials
 

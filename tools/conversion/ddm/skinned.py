@@ -14,7 +14,7 @@ from .binary import (
 from .geometry import triangle_list, triangle_strip
 from .materials import (
     apply_matcap_pbr_estimates, export_texture_payload, material_mode_of,
-    parse_materials, resolve_material_textures, uses_godot_materials,
+    parse_character_materials, resolve_material_textures, uses_godot_materials,
 )
 
 try:
@@ -387,6 +387,17 @@ def analyze_skinned_file(path, data, out_dir, args, header):
             frame_rate=getattr(args, "animation_frame_rate", 30),
         )
     animations = list(animations)
+    effects = None
+    if getattr(args, "ps3_elf", None) and animations and animation_mode != "baseline":
+        if __package__ == "ddm":
+            # Direct invocation through tools/conversion/ddm_to_3d.py.
+            import sys
+            sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+        from tools.research.chr300_tentacle_inspect import inspect
+        effects = inspect(args.ps3_elf, Path(external_motion["package_path"]))
+        diagnostics = external_motion["export_diagnostics"]
+        diagnostics["secondary_motion"] = effects.pop("secondary_motion")
+        diagnostics["mod_tentacle"] = effects
     ik_control_indices = {}
     for animation in animations:
         for channel in animation.get("channels", []):
@@ -412,7 +423,7 @@ def analyze_skinned_file(path, data, out_dir, args, header):
     vertices = geometry["vertices"]
     mesh_parts = geometry["mesh_parts"]
     material_count = max(part["material_index"] for part in mesh_parts) + 1
-    materials = parse_materials(data, header["offset"], material_count)
+    materials = parse_character_materials(data, header["offset"], material_count)
     if len(materials) != material_count:
         materials = [
             {
@@ -438,6 +449,13 @@ def analyze_skinned_file(path, data, out_dir, args, header):
             mesh_parts = partition_player_render_parts(
                 mesh_parts, materials, vertices, bracelets=path.stem.startswith("chr74"),
                 skeleton=skeleton if is_player_asset(path.stem) else None)
+        else:
+            for material in materials:
+                material["standalone_tar"] = True
+                if effects or path.stem.lower() == "chr300":
+                    material["tar_model_space"] = True
+                if effects:
+                    material["runtime_tar_flow"] = True
     image_data = {}
     if not args.no_textures:
         with tempfile.TemporaryDirectory(prefix="ddm-glb-textures-") as temp:
@@ -474,6 +492,7 @@ def analyze_skinned_file(path, data, out_dir, args, header):
         image_data=image_data,
         roughness=getattr(args, "roughness", None),
         animations=animations,
+        effects=effects,
     )
     godot_materials = None
     if uses_godot_materials(args):
@@ -485,12 +504,17 @@ def analyze_skinned_file(path, data, out_dir, args, header):
             from player_physics import player_spring_chains
             from cloth_physics import player_cloth_surfaces
             from softbody_collision import apply_collision_filters, player_collision_profile
-        collision_profile = player_collision_profile(path, skeleton, args.scale)
-        spring_chains = apply_collision_filters(player_spring_chains(
-            path.stem, skeleton, vertices, mesh_parts, args.scale,
-        ), skeleton, collision_profile)
-        cloth_surfaces = player_cloth_surfaces(
-            path, skeleton, spring_chains, collision_profile, args.scale)
+        if getattr(args, "master_softbody", False):
+            collision_profile = {"collisions": [], "source": None}
+            spring_chains = []
+            cloth_surfaces = []
+        else:
+            collision_profile = player_collision_profile(path, skeleton, args.scale)
+            spring_chains = apply_collision_filters(player_spring_chains(
+                path.stem, skeleton, vertices, mesh_parts, args.scale,
+            ), skeleton, collision_profile)
+            cloth_surfaces = player_cloth_surfaces(
+                path, skeleton, spring_chains, collision_profile, args.scale)
         godot_materials = write_godot_material_assets(
             out_dir, materials, image_data,
             vertices=vertices,
@@ -570,7 +594,7 @@ def analyze_skinned_file(path, data, out_dir, args, header):
             f"{external_motion['clip_count']} external clips detected"
         )
         if diagnostics and diagnostics['rig_controls_raw']:
-            print(f"  motion warning   : {len(diagnostics['rig_controls_raw'])} secondary rig controls unresolved")
+            print(f"  motion warning   : {len(diagnostics['rig_controls_raw'])} secondary rig controls not baked")
         if diagnostics and diagnostics['rejected']:
             print(f"  motion warning   : {len(diagnostics['rejected'])} segments rejected; see motion report")
         if diagnostics and diagnostics['unresolved_states']:

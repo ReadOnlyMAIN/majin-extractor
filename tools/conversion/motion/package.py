@@ -15,7 +15,7 @@ Verified structure (REVERSE_MOTION.md):
   ``slot_count + 1`` byte offsets into this same block, then u32 words grouped
   by those offsets.
   These offsets were previously mistaken for frame boundaries;
-- the last block is a short constant end-of-list marker (~16 bytes).
+- the final block contains secondary joint operations and signed angles.
 """
 from __future__ import annotations
 
@@ -105,7 +105,7 @@ TimelineBlock = CurveIndexBlock
 
 @dataclass
 class RigControlBlock:
-    """Counted variable-length control records preceding the package marker."""
+    """Raw operations and trailing angle data. Keep marker for compatibility."""
 
     records: list[bytes]
     marker: bytes
@@ -241,8 +241,8 @@ parse_timeline = parse_curve_index
 def parse_rig_controls(block: bytes) -> RigControlBlock | None:
     """Split the final block into 0xFF-terminated controls and marker bytes.
 
-    The record payload semantics are intentionally left raw.  A zero count
-    is the common no-controls form used by gimmicks and simpler characters.
+    PPU 0x2b77e8 reads three fixed fields before scanning the source list.
+    A signed gain of -1 (0xff) is not a terminator.
     """
     if not block:
         return None
@@ -250,7 +250,7 @@ def parse_rig_controls(block: bytes) -> RigControlBlock | None:
     cursor = 1
     records = []
     for _ in range(count):
-        end = block.find(b"\xFF", cursor)
+        end = block.find(b"\xFF", cursor + 3)
         if end < cursor:
             return None
         records.append(block[cursor:end])
@@ -259,6 +259,39 @@ def parse_rig_controls(block: bytes) -> RigControlBlock | None:
     if len(marker) < 8:
         return None
     return RigControlBlock(records=records, marker=marker)
+
+
+# Verified dispatch entries in the disc ELF at 0xe0aa40. Only the three
+# handlers exercised by CHR300 have been traced. Never infer the others.
+CONTROL_HANDLERS = {
+    0: ("relative_quaternion_slerp", "0x2bcb18"),
+    1: ("relative_x_to_x", "0x2e9efc"),
+    7: ("local_z_delta_to_z", "0x2e9eb4"),
+}
+
+
+def decode_rig_controls(block: RigControlBlock, skeleton: MotionSkeleton) -> dict:
+    """Describe the PS3 operations without baking them into the FK/IK pose."""
+    ids = skeleton.bone_ids
+    operations = []
+    for record in block.records:
+        if len(record) < 3:
+            raise UnsupportedMotion("truncated secondary joint control")
+        opcode, target, gain = struct.unpack_from(">BBb", record)
+        sources = list(record[3:])
+        if target >= len(ids) or any(index >= len(ids) for index in sources):
+            raise UnsupportedMotion("secondary joint index outside skeleton")
+        name, handler = CONTROL_HANDLERS.get(opcode, (None, None))
+        operations.append(dict(opcode=opcode, operation=name, handler=handler,
+                               target_index=target, target_id=ids[target],
+                               source_indices=sources, source_ids=[ids[i] for i in sources],
+                               gain_byte=gain, gain=gain / 10))
+    if len(block.marker) < 13:
+        raise UnsupportedMotion("truncated secondary joint angles")
+    degrees = list(struct.unpack_from(">13b", block.marker))
+    return dict(operations=operations, angles_degrees=degrees,
+                angles_radians=[math.radians(x) for x in degrees],
+                trailing_hex=block.marker[13:].hex(), baked=False)
 
 
 def parse_motion_package(path: Path) -> MotionPackage:

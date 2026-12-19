@@ -125,3 +125,99 @@ sampler et le post-traitement original. Le Lab utilise ses propres lumières et
 certains paramètres de prévisualisation explicites. Il ne constitue donc pas
 une validation pixel à pixel du jeu, ni une preuve de la vitesse exacte observée
 dans une séquence animée originale.
+
+## CHR300 projection experiment
+
+The standalone variant 1 material opts into model-space projection. The lab
+also cancels bone_000 translation and rotation after skeleton updates. Other
+hosts need to supply the same instance parameters for animated root motion.
+Local limb deformation and the preview flow (0.006 cycles/s) remain active.
+This is a stabilization experiment. The source rootPos binding and intended
+orientation are still unverified.
+
+Run Godot 4.8 with the updated lab, shader and freshly imported CHR300
+including the assign_materials post-import script:
+
+```sh
+"$GODOT" --path "$PROJECT" --windowed --resolution 640x480 -s "$PWD/tools/validation/chr300_tar.gd"
+```
+
+Forward+ Vulkan, rest pose, flow disabled, camera and actor translated by
+(0.25, 0.125, 0.125) m. Mean absolute RGB change was 0.002940 in world
+space and 0.000000766 in model space. Headless checks only the instance
+parameters with a synthetic root translation and rotation.
+
+The motion package has four six-joint branches under bone_011 (222–227,
+228–233, 234–239, 240–245). For each of translation, rotation and scale,
+decode_transform_layout reports 3,600 implicit groups across 150 blocks.
+The GLB therefore cannot establish whether the game simulates these bones.
+Even interpreting bytes 1 and 3 of the 15 unresolved four-byte controls as
+joint indices would reference indices 32 and above, outside branches 8–31.
+That interpretation remains hypothetical. Check the original runtime or
+other resources before assigning procedural parameters.
+
+## Earlier CHR300 prototype (superseded by the scripted ModTentacle import)
+
+In the ELF identified above, file offset 0xd8f948 contains _modTentacle in
+the enemy base field list, immediately before TaskKbCharacterEnemyBase::_SNotice.
+Offsets 0xd92500–0xd92648 contain ModTentacle, _speedFactor, _enableTentacle,
+_pWhip, ModTentacle::Piece::SJoint, _length, _lengthSqure, _nowPosition,
+_oldPosition, _blendFrame and several length and scale fields. These names
+support a stateful chain solver. They do not prove which enemies enable it,
+its forces, or the integration method. No CHR300-specific constants have
+been identified for tentacle dynamics.
+
+The material key 0x00a47367 takes the branch at PPU 0x930b4–0x930bc to
+0x94534. It skips the ordinary specular triplet and exponent loads at
+0x930cc–0x930e8. The tar branch sets white specular and initializes
+matParam0 to (24,1,1,0.4). CHR300 material word 5 (+344) is zero, so
+neither replacement at 0x945e0–0x945f0 applies. Keep these shader defaults.
+The lab uses its own lights and a per-instance phase. Flow starts at
+0.006 cycles/s as a preview convention. Pause freezes both effects.
+
+The decoder now reports explicit_bone_ids by path before baking reference
+keys or applying IK. The CHR300 test independently unpacks the source
+descriptors as octal digits using the same TRS grammar. It verifies all
+150 blocks and 10,800 implicit groups on the four branches. It cannot
+exclude a different grammar or a role for the 15 unresolved rig controls.
+
+Re-export CHR300 with animations and keep the new .motion.json beside the
+GLB. The lab disables the modifier without this evidence or when a branch
+has an explicit group. The Tentacles toggle compares the source pose with
+an experimental fixed-step damped Verlet preview. Its oscillation, damping
+and restoring force are artistic settings. It has no collision solver.
+
+Run the GPU script above with --fixed-fps 60. An optional argument after
+-- specifies an absolute PNG path for the animated preview. The CPU check
+is python3 -m unittest discover -s tests -p test_chr300_motion.py.
+
+At 960×720 in Forward+ Vulkan, after 30 steps at 60 fps, the least mobile
+tip moved 0.0685 m and maximum segment length error was below 0.000001 m.
+Mean absolute RGB changes were 0.000750 for bending, 0.001170 for a
+0.1-cycle UV offset, and 0.00000349 versus 0.000588 for local versus world
+projection under translation. These are functional checks, not a match
+against recorded gameplay.
+
+See [CHR300 secondary motion](CHR300_SECONDARY_MOTION.md) for the subsequent PPU analysis and recovered parameters.
+
+
+## Scripted PS3 character import
+
+The [reproduction command](../godot/animation_lab/README.md#ps3-modtentacle-import-godot-48)
+reads the original PAKs and ELF and installs the runtime modifier on the
+imported skeleton. The current importer validates 12 table entries. CHR301 uses all seven
+chains in the sample clip because root tracks supply the input pose.
+The minimum frozen-pose CHR300 tip displacement is 0.06336 m after 15 ticks.
+
+### Earlier baseline before wave feedback
+
+The four test characters were CHR300, CHR301, CHR303 and
+CHR370. CHR301 has three explicitly animated chains in c301_0010_idle_run180_00,
+so four chains receive procedural motion for this clip.
+
+The CHR300 Vulkan check at 960 x 720 and 60 fps measured a minimum tip
+displacement of 0.00922 m over 15 updates on a frozen pose. The mean RGB
+difference for motion was 0.000493, and the 0.1-cycle UV shift produced
+0.001170. Translation produced 0.00000349 in model space and 0.001153 in
+world space. The script checks rendering and motion independently of the
+PS3 gameplay state.

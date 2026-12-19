@@ -64,6 +64,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--godot-project", type=Path,
                         help="Godot project receiving the export under original_files/decoded")
+    parser.add_argument("--ps3-elf", type=Path, help="Local PS3 ELF for the CHR1 soft-body profile")
     parser.add_argument("--dry-run", action="store_true", help="Print commands only.")
     parser.add_argument("--animations", default="all",
                         help="all, none, or comma-separated animation names/globs/segment indices")
@@ -91,6 +92,18 @@ def main(argv: list[str] | None = None) -> int:
     family_pattern = r"chr(?:1\d{2}|7[24]\d)" if player_family == "chr1" else r"chr2\d{2}"
     sources = sorted(folder for folder in source.parent.iterdir()
                      if folder.is_dir() and re.fullmatch(family_pattern, folder.name)) if player_family else [source]
+    softbody = None
+    if player_family == "chr1":
+        if not __package__:
+            sys.path.insert(0, str(PROJECT_ROOT))
+        from tools.conversion.player_softbody import DEFAULT_ELF, decode_profile, write_profile
+        elf = args.ps3_elf or DEFAULT_ELF
+        master = kb_root / "chara/chr100/chr100"
+        ssr = master.with_suffix(".resource_29509cc1")
+        csr = master.with_suffix(".resource_d778dd04")
+        if args.ps3_elf or all(path.is_file() for path in (master, ssr, csr, elf)):
+            softbody = decode_profile(master, ssr, csr, elf)
+            print("PS3 CHR1 soft-body groups:", len(softbody["groups"]))
     if not args.dry_run:
         output_folder.mkdir(parents=True, exist_ok=True)
     for folder in sources:
@@ -100,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
             "--object-mode", "auto", "--scale", "0.01",
             "--texture-root", str(kb_root),
             "--animations", args.animations if not player_family or folder.name == player_family + "00" else "none",
+            *(["--master-softbody"] if softbody else []),
             "--ik", args.ik,
         ], dry_run=args.dry_run)
         if args.godot_project and not args.dry_run:
@@ -120,8 +134,11 @@ def main(argv: list[str] | None = None) -> int:
                 write_tar_globals(kb_root, output_root, static_pak)
             except FileNotFoundError as exc:
                 print(f"Tar globals not installed: {exc}")
-            script = PROJECT_ROOT / "godot/utility/player_armor.gd"
-            shutil.copyfile(script, scene.with_name("player_armor.gd"))
+            if softbody:
+                write_profile(softbody, scene.parent)
+            else:
+                script = PROJECT_ROOT / "godot/utility/player_armor.gd"
+                shutil.copyfile(script, scene.with_name("player_armor.gd"))
             # Relative paths work when output/decoded is later copied into Godot.
             shutil.copyfile(PROJECT_ROOT / f"godot/utility/{player_family}.tscn", scene)
             if args.godot_project:

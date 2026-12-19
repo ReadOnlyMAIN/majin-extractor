@@ -18,7 +18,7 @@ from .geometry import (
 )
 from .materials import (
     apply_matcap_pbr_estimates, export_texture_payload, material_mode_of,
-    parse_materials, resolve_material_textures, stabilize_map_pbr_estimates,
+    parse_legacy_materials, resolve_material_textures, stabilize_map_pbr_estimates,
     uses_godot_materials,
 )
 from .skinned import analyze_skinned_file, find_skinned_geometry_header
@@ -208,7 +208,7 @@ def analyze_file(
     material_count = max(
         submesh["material_index"] for submesh in submeshes
     ) + 1
-    materials = parse_materials(
+    materials = parse_legacy_materials(
         data,
         header["offset"] if header else index_offset - 16,
         material_count,

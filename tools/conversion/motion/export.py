@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .package import parse_motion_package
+from .package import decode_rig_controls, parse_motion_package
 from .resource import UnsupportedMotion, discover_motion_paths
 from .sequence import duration_frames_of, parse_motion_sequence, parse_sequence_index
 
@@ -143,6 +143,11 @@ def decode_character_animations(motion_info, skeleton=None, clip_indices=None,
                        unresolved_states=[],
                        rig_controls_raw=[record.hex() for record in package.rig_controls.records]
                        if package.rig_controls else [])
+    if package.rig_controls and Path(motion_info['package_path']).stem.lower() == 'chr300':
+        try:
+            diagnostics['secondary_motion'] = decode_rig_controls(package.rig_controls, package.skeleton)
+        except UnsupportedMotion as exc:
+            diagnostics['secondary_motion_error'] = str(exc)
     motion_info['export_diagnostics'] = diagnostics
     animations = []
     patterns = [value.strip() for value in selection.split(',') if value.strip()]
