@@ -14,7 +14,7 @@ else:
     from title_menu import Bits, IDENTITY, MOVIE, tags, uint16
 
 
-def placements(records, length):
+def placements(records, length, allowed=range(49, 210)):
     """Expand PlaceObject2/3 and RemoveObject2 on the title's fixed depth tracks."""
     current = {}
     tracks = {}
@@ -36,7 +36,7 @@ def placements(records, length):
             if flags & 2:
                 key = uint16(body[index:])
                 index += 2
-                if not 49 <= key <= 209:
+                if key not in allowed:
                     continue
                 tracks.setdefault((depth, key), [(*IDENTITY, 0)] * length)
                 matrix, opacity = IDENTITY, 1
