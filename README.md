@@ -77,8 +77,8 @@ python -m pip install -r requirements-ui.txt
 python main.py
 ```
 
-In [VS Code](.vscode/README.md), select the same Python environment and press
-**F5** to launch **Majin Extractor**.
+The [VS Code launcher](.vscode/README.md) uses the repository's `.venv`.
+Install the desktop dependencies there, then press **F5** to launch **Majin Extractor**.
 
 For a first run, select **Extract & convert textures**, choose one PAK file
 and set an empty extraction folder. Click **Run 3 steps** to extract the archive
