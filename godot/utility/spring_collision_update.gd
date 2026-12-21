@@ -5,6 +5,33 @@ extends SkeletonModifier3D
 
 @export var simulator_path := NodePath("../MajinSecondaryMotion")
 
+func _ready() -> void:
+	# Imported CHR1 rigs also run outside the armor scene. Equipped meshes
+	# already follow their master and have this modifier disabled before entry.
+	if Engine.is_editor_hint() or not active:
+		return
+	var rig := get_skeleton()
+	if not rig:
+		return
+	var model := rig.get_parent()
+	var path := model.scene_file_path
+	var id := path.get_file().get_basename()
+	if id.length() != 6 or not id.begins_with("chr1"):
+		return
+	var directory := path.get_base_dir().get_base_dir()
+	var script_path := directory.path_join("player_armor.gd")
+	if not ResourceLoader.exists(script_path):
+		return
+	var armor := load(script_path)
+	if not (armor.ARMOR_PAIRS.has(id) or id in armor.ARMOR_PAIRS.values()):
+		return
+	# Wait until the skeleton has finished adding its imported children.
+	rig.ready.connect(func():
+		var playback := model.get_node_or_null("AnimationPlayer") as AnimationPlayer
+		armor.install_physics(rig, playback, directory)
+	, CONNECT_ONE_SHOT)
+
+
 func _process_modification() -> void:
 	var skeleton := get_skeleton()
 	var simulator := get_node_or_null(simulator_path)

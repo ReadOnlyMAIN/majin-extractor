@@ -1,0 +1,48 @@
+"""Extract the castle's localized demo mixes, BGM001 and map ambience."""
+import re
+import struct
+import sys
+from pathlib import Path
+
+from .title_audio import decode, write_audio
+
+LANGUAGES = {"en": "en", "fr": "fr", "de": "ge", "es": "sp", "it": "it",
+             "nl": "du", "pt": "po", "ru": "ru"}
+DEMOS = {"opening": 529, "hiding": 523, "falling": 520}
+
+
+def extract(root: Path, output: Path):
+    output.mkdir(parents=True, exist_ok=True)
+    source = root / "package/PS3_GAME/USRDIR/finalizedPS3/KB/sound/ps3"
+    kb = root / "decompressed/KB"
+    music = (source / "bgm/eb55bee1.gtd").read_bytes()
+    if music[176:182] != b"BGM001":
+        raise ValueError("Unexpected castle music")
+    pcm, rate = decode(music, 192, 6)
+    loop_start, loop_size = struct.unpack_from(">II", music, 216)
+    if loop_start + loop_size != len(music) - 256 or loop_start % 96:
+        raise ValueError("Unexpected PS3 ADPCM loop")
+    (output / "loop.txt").write_text(str(loop_start // 96 * 28 / rate))
+    write_audio(output / "music.ogg", pcm, rate, 2)
+    bank = (kb / "sound/m0513").read_bytes()
+    for i, match in enumerate(re.finditer(b"MSFC", bank)):
+        offset = match.start()
+        if bank[offset + 20:offset + 24] != b"\0\0\0\x11":
+            continue
+        pcm, rate = decode(bank, offset, 1)
+        write_audio(output / f"ambience_{i}.ogg", pcm, rate, 1)
+    for name, number in DEMOS.items():
+        demo = f"demo{number}00"
+        events = (kb / "demo" / demo / f"{demo}_sound").read_bytes()
+        ids = re.findall(rb"\d{10}", events)
+        stream = f"{int(ids[-1]):08x}"
+        for locale, suffix in LANGUAGES.items():
+            data = (source / f"rtd_{suffix}/{stream}_{suffix}.gtd").read_bytes()
+            if not data[176:].startswith(f"rtd_{number}[".encode()):
+                raise ValueError(f"Unexpected audio for {demo}")
+            pcm, rate = decode(data, 192, 6)
+            write_audio(output / f"{name}_{locale}.ogg", pcm, rate, 2)
+
+
+if __name__ == "__main__":
+    extract(Path("game_files"), Path(sys.argv[1]))

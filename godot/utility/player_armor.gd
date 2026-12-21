@@ -163,20 +163,15 @@ func _ready() -> void:
 		_base.name = "AnimationRig"
 		add_child(_base)
 	_skeleton = _find_skeleton(_base)
-	_disable_legacy_physics(_base)
+	if character_family != "chr1" or Engine.is_editor_hint():
+		_disable_legacy_physics(_base)
 	for mesh in _base.find_children("*", "MeshInstance3D", true, false):
 		mesh.hide()
 	if _skeleton == null:
 		push_error(master + " has no Skeleton3D")
 		return
-	var profile_path := characters_directory.path_join("chr1_softbody.tres")
-	if character_family == "chr1" and ResourceLoader.exists(profile_path) and not Engine.is_editor_hint():
-		var profile := load(profile_path) as Resource
-		_softbody = load(characters_directory.path_join("player_softbody.gd")).new()
-		_softbody.name = "PS3SoftBody"
-		_softbody.profile = profile.get_meta("ps3")
-		_softbody.player = get_animation_player()
-		_skeleton.add_child(_softbody)
+	if character_family == "chr1" and not Engine.is_editor_hint():
+		_softbody = attach_player_physics(_skeleton, get_animation_player())
 	_skeleton.skeleton_updated.connect(_sync_poses)
 	_equip_body()
 	_equip_accessory("head", head)
@@ -310,7 +305,30 @@ func _equip_accessory(slot: String, asset: String) -> void:
 	_sync_poses()
 
 
-func _disable_legacy_physics(piece: Node3D) -> void:
+## Use the same profile on both rigs. Bone indices differ, so the solver
+## resolves the source bone names separately on each skeleton.
+func attach_player_physics(rig: Skeleton3D, playback: AnimationPlayer) -> SkeletonModifier3D:
+	return install_physics(rig, playback, characters_directory)
+
+
+static func install_physics(rig: Skeleton3D, playback: AnimationPlayer, directory: String) -> SkeletonModifier3D:
+	var existing := rig.get_node_or_null("PS3SoftBody") as SkeletonModifier3D
+	if existing:
+		existing.player = playback
+		return existing
+	var profile_path := directory.path_join("chr1_softbody.tres")
+	if not ResourceLoader.exists(profile_path):
+		return null
+	_disable_legacy_physics(rig)
+	var solver = load(directory.path_join("player_softbody.gd")).new()
+	solver.name = "PS3SoftBody"
+	solver.profile = load(profile_path).get_meta("ps3")
+	solver.player = playback
+	rig.add_child(solver)
+	return solver
+
+
+static func _disable_legacy_physics(piece: Node3D) -> void:
 	for modifier in piece.find_children("*", "SkeletonModifier3D", true, false):
 		if modifier.name in [&"MajinClothConstraints", &"MajinSecondaryMotion", &"MajinSpringCollisionUpdate"]:
 			modifier.active = false

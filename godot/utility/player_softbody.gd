@@ -1,5 +1,5 @@
 extends SkeletonModifier3D
-## Integrate PS3 CHAIN and CLOTH cells on the original CHR100 animation rig.
+## Integrate PS3 CHAIN and CLOTH cells on the active player rig.
 ## Positions, speeds, forces and obstacle dimensions use source centimetres.
 
 var profile: Dictionary
@@ -132,7 +132,7 @@ func _process_modification_with_delta(delta: float) -> void:
 	var reset := false
 	var looped := false
 	var new_clip := false
-	if player and player.assigned_animation != "":
+	if player and player.current_animation != "":
 		var time := player.current_animation_position
 		delta *= absf(player.get_playing_speed())
 		looped = last_clip == player.assigned_animation and time < last_time and player.current_animation_length - last_time + time <= delta * 2.0 + 0.001
