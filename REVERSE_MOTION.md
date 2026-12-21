@@ -152,8 +152,9 @@ python3 tools/conversion/export_folder_to_godot.py CHEMIN_DOSSIER_KB
 python3 tools/validation/check_godot_animation.py CHEMIN_GLB --godot CHEMIN_GODOT
 ```
 
-Dans VS Code : **DDM: export model with animations** ou **Godot: export selected
-folder**. Les noms/motifs et le choix IK sont éditables. Le rapport
+Dans VS Code, lancer **Majin Extractor** avec F5. Choisir **DDM to GLB** et
+régler **Animations** sur `all`, ou choisir **Export a folder**. Les noms,
+les motifs et le mode IK sont modifiables. Le rapport
 `<nom>.glb.import` désactive les optimisations qui déplaçaient les effecteurs
 pendant l'import Godot ; le conserver avec le GLB. Les autres réglages existants
 sont préservés. `<nom>.motion.json` est conservé même avec `--final`, afin d'exposer les sources,

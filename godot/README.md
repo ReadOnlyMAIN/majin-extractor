@@ -86,9 +86,9 @@ work.
 
 ## Animated models and baked IK
 
-Use the VS Code launch **DDM: export model with animations** or **Godot: export
-selected folder**. Both use the generic compact TRS decoder with `--animations
-all --ik bake` by default. Explicit Euler rotations replace local joint
+In **Majin Extractor**, choose **DDM to GLB** and set **Animations** to
+`all`, or choose **Export a folder** to export all animations by default.
+Both use the generic compact TRS decoder with baked IK by default. Explicit Euler rotations replace local joint
 rotations; they are not bind deltas. IK chains are read from skeleton flags,
 then baked into regular glTF joint tracks. No runtime IK classes, target-bone
 names, anatomical poles or extra import script are needed for playback.
@@ -113,7 +113,7 @@ missing/composite states and secondary rig controls that remain unresolved. The
 current geometric solver preserves the incoming FK bend plane; equality with
 HexaEngine's exact twist, stretch and helper-control rules is not yet certified.
 
-Use **Godot: validate animated GLB** in VS Code, or
+Use **Check animation** in Majin Extractor, or
 `python tools/validation/check_godot_animation.py MODEL.glb --godot GODOT_PATH`,
 to import in a temporary project and verify the animations and IK endpoints in
 the real engine. See [REVERSE_MOTION.md](../REVERSE_MOTION.md) for evidence.

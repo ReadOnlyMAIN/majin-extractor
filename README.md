@@ -26,7 +26,9 @@ on a single engine.
 ## Project layout
 
 ```text
+main.py                    desktop launcher
 tools/
+  launcher/                desktop forms and command runner
   extraction/
     pak_extractor.py       PAK archive extraction
   conversion/
@@ -58,12 +60,43 @@ game_files/                ISO, PAK, and extracted resources (ignored by Git)
 output/                    local generated results (ignored by Git)
 ```
 
-Maintained entry points live exclusively under `tools/`. Files under
+The desktop launcher runs the command-line tools under `tools/`. Files under
 `research/legacy/` are retained for research purposes and are not part of the
 supported pipeline. The action plan and current status are tracked in
 [`ROADMAP.md`](ROADMAP.md).
 
 ## Installation
+
+### Desktop interface
+
+From the project directory, install the desktop dependencies once and start
+the launcher with the same Python interpreter.
+
+```powershell
+python -m pip install -r requirements-ui.txt
+python main.py
+```
+
+In [VS Code](.vscode/README.md), select the same Python environment and press
+**F5** to launch **Majin Extractor**.
+
+For a first run, select **Extract & convert textures**, choose one PAK file
+and set an empty extraction folder. Click **Run 3 steps** to extract the archive
+and convert XET and DDS textures. Both converters scan the entire extraction
+folder, including earlier results. Existing files with the same names may be
+overwritten. Use **Open** beside a destination to view the results.
+
+Select an individual tool in the sidebar for models, motion, Godot exports,
+menus, validation or research. **CLI help** lists the tool's options. Enter
+advanced flags in **Extra options**, using double quotes around paths with
+spaces. All relative paths start at the project root.
+
+The log shows each command and its output. A nonzero exit code stops the
+sequence. Check the log for individual files skipped or reported as errors
+even when the command finishes normally. **Stop** can leave partial files.
+Tools that use external programs such as Godot or FFmpeg still require them.
+
+### Command line only
 
 ```powershell
 python -m pip install -r requirements.txt
@@ -141,10 +174,10 @@ For characters using ModTentacle, follow the [scripted PS3 import](godot/animati
 It rebuilds selected characters from disc PAKs and the matching local ELF,
 then imports and validates their animated scenes in Godot 4.8.
 
-In VS Code, run **DDM: export model with animations** for one model, or
-**Godot: export selected folder** for a recursive export. Select the input path,
-output directory, animation names/globs (default `all`) and IK mode (default
-`bake`). The decoder follows binary structure, without character-name branches.
+In the desktop interface, choose **DDM to GLB** and set **Animations** to
+`all` for one model, or use **Export a folder** for a recursive export with
+all animations enabled by default. Both tools accept animation names or globs
+and default to baked IK. The decoder follows binary structure, without character-name branches.
 
 ```bash
 python tools/conversion/ddm_to_3d.py PATH_TO_DDM output/decoded \
@@ -185,8 +218,8 @@ several geometry variants, including the rigid gim103 DDM, remain unsupported.
 The pipeline now exports full skeletal motion on supported character layouts;
 complete fidelity for every game model is still a research goal.
 
-Validate an export in an actual Godot 4 project, either with the VS Code launch
-**Godot: validate animated GLB**, or:
+Validate an export in an actual Godot 4 project using **Check animation**
+in the desktop interface or the following command.
 
 ```bash
 python tools/validation/check_godot_animation.py PATH_TO_GLB --godot PATH_TO_GODOT
@@ -380,6 +413,4 @@ For a different naming convention, pass `--mesh-path-template`, which must
 contain `{model}`. Script paths, Euler order, position scale and coordinate
 conversion also have explicit CLI overrides; see `--help`.
 
-Equivalent configurations are available in VS Code. The
-`Pipeline: extraction and textures` task runs PAK extraction followed by both
-texture converters.
+In the desktop interface, choose **HSC to foliage** to convert an instance table.
