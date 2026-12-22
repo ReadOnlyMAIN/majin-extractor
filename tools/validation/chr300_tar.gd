@@ -13,11 +13,49 @@ func _initialize() -> void:
 		push_error("Missing CHR300 model-space tar material")
 		quit(1)
 		return
-	if not lab.tentacles or not lab.tentacles.active or not material.get_shader_parameter("use_scene_lights") or not material.get_shader_parameter("use_tar_normal_texture"):
+	if not lab.tentacles or not lab.tentacles.active or not material.shader.resource_path.ends_with("/chr300_tar.gdshader") or not material.get_shader_parameter("use_tar_normal_texture"):
 		push_error("Missing CHR300 motion provenance, scene lighting or wave texture")
 		quit(1)
 		return
+	var eye := rig.get_node_or_null("HelmetSocket/EyeFlare") as MeshInstance3D
+	if not eye or not eye.get_active_material(0).get_shader_parameter("layers"):
+		push_error("Missing CHR300 eye effect")
+		quit(1)
+		return
+	# Left is +X on the imported rig, toward the tentacles.
+	var helmet := rig.find_bone("bone_220")
+	if helmet < 0 or eye.get_parent().bone_name != "bone_220":
+		push_error("Missing CHR300 helmet attachment")
+		quit(1)
+		return
+	var socket := rig.get_bone_global_rest(helmet) * eye.position
+	if socket.distance_to(Vector3(0.048, 1.994, 0.182)) > 0.006:
+		push_error("Eye flare must sit over the left socket")
+		quit(1)
+		return
+	for id in [2, 230, 64, 66, 110]:
+		var source := rig.get_node_or_null("TarSource%d" % id) as BoneAttachment3D
+		if not source or source.bone_name != "bone_%03d" % id:
+			push_error("Missing CHR300 drip attachment on bone %d" % id)
+			quit(1)
+			return
+		var drip := source.get_node("TarDrips") as MeshInstance3D
+		var strands := drip.get_active_material(0) as ShaderMaterial
+		if not strands or not strands.get_shader_parameter("strand_normal") or not strands.get_shader_parameter("curve"):
+			push_error("Missing CHR300 strand textures")
+			quit(1)
+			return
 	var modifier = lab.tentacles
+	if not is_equal_approx(modifier.flow_rate, 0.6) or material.get_shader_parameter("tar_flow_speed") != 0.0:
+		push_error("Expected one CHR300 wave clock at 0.6 cycles per second")
+		quit(1)
+		return
+	modifier.set_tar_phase(0.25)
+	var offset_uv: Vector4 = mesh.get_instance_shader_parameter("tar_uv_offset")
+	if not offset_uv.is_equal_approx(Vector4(0, 0, 0, 0.25)):
+		push_error("Positive V must move the projected normal downward")
+		quit(1)
+		return
 	if modifier.helpers.size() != 15 or modifier.chains.size() != 4:
 		push_error("Missing decoded CHR300 controls")
 		quit(1)
@@ -32,6 +70,10 @@ func _initialize() -> void:
 		await RenderingServer.frame_post_draw
 		var capture := root.get_texture().get_image()
 		capture.save_png(OS.get_cmdline_user_args()[0])
+	# Isolate the wave measurements from the independent VFX clocks.
+	eye.hide()
+	for drip in rig.find_children("TarDrips", "MeshInstance3D", true, false):
+		drip.hide()
 	lab.paused = true
 	lab._apply_speed()
 	lab.player.active = false

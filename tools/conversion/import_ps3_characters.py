@@ -35,6 +35,9 @@ def build_character(name, archive, elf, decoded, project):
             "--scale", "0.01", "--texture-root", str(kb), "--animations", "all",
             "--ik", "bake", "--ps3-elf", str(elf),
         ], cwd=ROOT, check=True)
+        if name == "chr300":
+            from tools.conversion.chr300_vfx import write_vfx
+            write_vfx(kb, archive.parent.parent / "vfx", destination)
         report = destination / (name + ".motion.json")
         data = json.loads(report.read_text())
         if not data.get("mod_tentacle") or not data["segments"]:

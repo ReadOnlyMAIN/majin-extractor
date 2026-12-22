@@ -30,6 +30,7 @@ var _asset_kind := "model"
 var _ik_target_orientation := "none"
 var _model_scale := 1.0
 var _cloth_surfaces: Array = []
+var _tar_drip_bones: Array = []
 var _spring_bone_chains: Array = []
 var _spring_bone_collisions: Array = []
 
@@ -44,9 +45,57 @@ func _post_import(scene: Node) -> Object:
 	_setup_humanoid_ik(scene)
 	_setup_spring_bones(scene)
 	_setup_tentacles(scene)
+	_setup_chr300_effects(scene)
 	if _asset_kind == "instance":
 		_extract_instance_mesh(scene, assignments)
 	return scene
+
+func _setup_chr300_effects(scene: Node) -> void:
+	if get_source_file().get_file() != "chr300.glb":
+		return
+	var path := get_source_file().get_base_dir().path_join("materials/eye.tres")
+	if not ResourceLoader.exists(path):
+		return
+	var skeleton := _find_skeleton(scene)
+	if not skeleton or skeleton.find_bone("bone_220") < 0:
+		push_warning("Missing CHR300 helmet bone")
+		return
+	var eye := _attach_effect(scene, skeleton, 220, "HelmetSocket", "EyeFlare", load(path), Vector2.ONE * 21.0)
+	# Socket center in the helmet bone's local frame, in source centimeters.
+	eye.position = Vector3(11.2, -3.2, 4.8) * _model_scale
+	if _tar_drip_bones.is_empty():
+		return
+	var material := load(path.get_base_dir().path_join("drips.tres")) as ShaderMaterial
+	for id in _tar_drip_bones:
+		var bone := int(id)
+		if skeleton.find_bone("bone_%03d" % bone) < 0:
+			push_warning("Missing CHR300 drip bone %d" % bone)
+			continue
+		var size := Vector2(9, 96) if bone == 2 else Vector2(6, 74)
+		var drip := _attach_effect(scene, skeleton, bone, "TarSource%d" % bone, "TarDrips", material, size)
+		drip.extra_cull_margin = size.y * _model_scale
+		drip.set_instance_shader_parameter("phase", fposmod(bone * 0.618034, 1.0))
+
+
+func _attach_effect(scene: Node, skeleton: Skeleton3D, bone: int, mount_name: String,
+		effect_name: String, material: ShaderMaterial, size: Vector2) -> MeshInstance3D:
+	var mount := BoneAttachment3D.new()
+	mount.name = mount_name
+	skeleton.add_child(mount)
+	mount.owner = scene
+	mount.bone_name = "bone_%03d" % bone
+	var effect := MeshInstance3D.new()
+	effect.name = effect_name
+	var quad := QuadMesh.new()
+	quad.size = size * _model_scale
+	quad.material = material
+	effect.mesh = quad
+	effect.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	effect.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	mount.add_child(effect)
+	effect.owner = scene
+	return effect
+
 
 func _setup_tentacles(scene: Node) -> void:
 	var path := get_source_file().get_basename() + ".motion.json"
@@ -60,6 +109,9 @@ func _setup_tentacles(scene: Node) -> void:
 		return
 	var modifier = load("res://majin_utility/mod_tentacle.gd").new()
 	modifier.name = "ModTentacle"
+	# tar_chr300.mp4: the vertical wave repeats in about 100 frames at 60 fps.
+	if get_source_file().get_file() == "chr300.glb":
+		modifier.flow_rate = 0.6
 	modifier.parameters = report.mod_tentacle
 	modifier.operations = [] if report.secondary_motion.baked else report.secondary_motion.operations
 	modifier.unit_scale = report.export_scale
@@ -342,6 +394,7 @@ func _load_bindings() -> Dictionary:
 	_model_scale = 1.0
 	_ik_target_orientation = "none"
 	_cloth_surfaces = []
+	_tar_drip_bones = []
 	_spring_bone_chains = []
 	_spring_bone_collisions = []
 	var result := {}
@@ -360,6 +413,7 @@ func _load_bindings() -> Dictionary:
 		push_warning("majin_import: invalid model_scale; using 1.0")
 		_model_scale = 1.0
 	_ik_target_orientation = data.get("ik_target_orientation", "none")
+	_tar_drip_bones = data.get("tar_drip_bones", [])
 	_cloth_surfaces = data.get("cloth_surfaces", [])
 	_spring_bone_chains = data.get("spring_bone_chains", [])
 	_spring_bone_collisions = data.get("spring_bone_collisions", [])

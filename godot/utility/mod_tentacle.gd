@@ -10,7 +10,8 @@ extends SkeletonModifier3D
 @export var phase_seed := 0
 var enabled := true
 var controls_enabled := true
-var flow_rate := 0.0
+## UV cycles per second. A negative rate selects the constructor default.
+@export var flow_rate := -1.0
 var tar_meshes: Array[MeshInstance3D] = []
 var chains: Array[Chain] = []
 var helpers: Array[Dictionary] = []
@@ -61,7 +62,8 @@ func _ready() -> void:
 		if target >= 0 and source >= 0:
 			helpers.append({"target": target, "source": source, "gain": op.gain,
 				"opcode": int(op.opcode), "id": int(op.target_id)})
-	flow_rate = parameters.tar_constants.flow_rate.value
+	if flow_rate < 0.0:
+		flow_rate = parameters.tar_constants.flow_rate.value
 	root_bone = rig.find_bone("bone_000")
 	for mesh in scene.find_children("*", "MeshInstance3D", true, false):
 		if mesh.get_node_or_null(mesh.skeleton) != rig:
@@ -130,6 +132,9 @@ func _apply_helpers(rig: Skeleton3D, blocked: Array) -> void:
 
 
 func _process_modification_with_delta(delta: float) -> void:
+	# Skeleton time continues when playback is paused or its speed changes.
+	if delta > 0.0 and flow_rate != 0.0:
+		set_tar_phase(phase_uv + delta * flow_rate)
 	if not player or not clips.has(player.assigned_animation):
 		return
 	var time := player.current_animation_position
@@ -139,8 +144,6 @@ func _process_modification_with_delta(delta: float) -> void:
 		reset_motion(time)
 		elapsed = 0.0
 	last_time = time
-	if elapsed > 0.0:
-		set_tar_phase(phase_uv + elapsed * flow_rate)
 	var rig := get_skeleton()
 	var blocked: Array = clips[clip]
 	if controls_enabled:

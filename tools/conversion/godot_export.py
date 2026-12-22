@@ -64,6 +64,7 @@ uniform bool use_normal_texture = false;
 uniform bool use_secondary_texture = false;
 uniform bool use_secondary_normal_texture = false;
 uniform bool use_env_sphere_texture = false;
+uniform bool use_specular_mask = false;
 uniform bool invert_utility = false;
 uniform bool use_blend = false;
 uniform bool use_vertex_alpha = false;
@@ -159,7 +160,7 @@ void fragment() {
 #endif
     METALLIC = 0.0;
     ROUGHNESS = roughness;
-    SPECULAR = specular;
+    SPECULAR = specular * (use_specular_mask ? utility : 1.0);
 }
 """
 
@@ -250,6 +251,8 @@ def write_godot_utility(destination, overwrite=True):
         (ASSIGN_SCRIPT_FILE_NAME, GODOT_ASSIGN_SCRIPT),
         (PLAYER_DARKNESS_SHADER_FILE_NAME, PLAYER_DARKNESS_SHADER),
         (SPRING_COLLISION_SCRIPT_FILE_NAME, SPRING_COLLISION_SCRIPT),
+        *((name, (Path(__file__).resolve().parents[2] / "godot/utility" / name).read_text())
+          for name in ("chr300_tar.gdshader", "tar_surface.gdshaderinc", "chr300_eye.gdshader", "chr300_drips.gdshader")),
         ("mod_tentacle.gd", (Path(__file__).resolve().parents[2] / "godot/utility/mod_tentacle.gd").read_text()),
         ("cloth_constraints.gd", (Path(__file__).resolve().parents[2] / "godot/utility/cloth_constraints.gd").read_text()),
     ):
@@ -798,6 +801,11 @@ def write_godot_material_assets(
         if (material.get("render_state") or {}).get("shader_key") == "0x00847725":
             uniforms.update(_multitexture_map(material))
 
+        chr300 = asset_kind == "character" and any(
+            slot.startswith("chr300_") for slot in material.get("texture_slots", []) if slot
+        )
+        if chr300:
+            uniforms.pop("env_sphere_texture", None)
         asset = blend_assets.get(int(material["index"]))
         use_blend = bool(asset)
         if use_blend:
@@ -833,6 +841,8 @@ def write_godot_material_assets(
                 )
             ),
         }
+        if chr300 and switches["use_utility_texture"]:
+            switches["use_specular_mask"] = True
         estimate = material.get("pbr_estimate") or {}
         scalars = {
             "roughness": float(estimate.get("roughness", 1.0)),
@@ -897,9 +907,15 @@ def write_godot_material_assets(
                         uniforms["tar_normal_texture"] = wave.as_posix()
                         switches["use_tar_normal_texture"] = True
                         # Constructor default for preview, not a measured game speed.
-                        scalars["tar_flow_speed"] = 0.0 if material.get("runtime_tar_flow") else 0.006
+                        scalars["tar_flow_speed"] = 0.0 if material.get("runtime_tar_flow") else (0.6 if chr300 else 0.006)
                 vectors["mat_param1"] = [0.5, 0.0, -1.0 if key & 0x80 else 1.0,
                                          -1.0 if key & 0x100 else 1.0]
+                if chr300 and scalars.get("tar_variant") == 1 and render_mode == "opaque":
+                    selected_custom_shader = f"{GODOT_UTILITY_DIR}/chr300_tar.gdshader"
+                    for unused in ("use_scene_lights", "use_env_sphere_texture", "use_utility_texture"):
+                        switches.pop(unused, None)
+                    scalars.pop("tar_variant")
+                    scalars.update(roughness=0.23, specular=0.5)
         if foliage_shader:
             _write_foliage_material(
                 resource_path,

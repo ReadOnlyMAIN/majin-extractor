@@ -547,6 +547,9 @@ class GodotUtilityTests(unittest.TestCase):
             names = sorted(path.name for path in written)
             self.assertEqual(names, [
                 "assign_materials.gd",
+                "chr300_drips.gdshader",
+                "chr300_eye.gdshader",
+                "chr300_tar.gdshader",
                 "cloth_constraints.gd",
                 "majin_foliage.gdshader",
                 "majin_material_common.gdshaderinc",
@@ -556,6 +559,7 @@ class GodotUtilityTests(unittest.TestCase):
                 "mod_tentacle.gd",
                 "player_darkness.gdshader",
                 "spring_collision_update.gd",
+                "tar_surface.gdshaderinc",
             ])
             shader = (destination / "majin_multitexture.gdshader").read_text()
             script = (destination / "assign_materials.gd").read_text()

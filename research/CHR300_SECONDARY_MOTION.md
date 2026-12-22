@@ -87,3 +87,30 @@ The Fast switch selects the second speed and uses the original speed step.
 The lab uses a seeded RNG, the clip clock and a fresh history after seeks.
 The remaining uncertainties include console RNG state, exact in-game speed
 triggers, helper rotation conventions and pose agreement with a console frame.
+
+## CHR300 surface and effects
+
+The PS3 character importer also reads kb_common.vpc and kb_common.vtg from
+the vfx directory next to package. The CHR300 opaque pass keeps the original
+base alpha test, chr300_n01, signed tangent basis and projected waterwave_n2.
+Godot handles lighting, fog and reflections. The sphere lookups stay in the
+source slot records. The optional leader armor uses the utility red channel
+as a specular mask, an approximation. The default mesh wears ordinary armor.
+
+In tar_chr300.mp4, between 5.95 and 10.45 seconds, temporal differences on
+the chest and thigh recur at about 100 video frames, compared with about
+132 frames for the armor. The 60 fps recording suggests 0.6 UV cycles per
+second. This visual estimate overrides the constructor value only on CHR300.
+Increasing V moves the projected wave downward at 18 cm/s on an upright
+model. Skin UVs remain fixed. Roughness 0.23 is a visual fit.
+
+The SME effect records associate common sequence 139 with bones 002, 230,
+064, 066 and 110. Its texture list selects strand 70 and normal 132. The
+66 RGBA keys provide the opacity envelope. Gravity, detachment, dimensions
+and phase staggering are approximations based on the visible strands at
+3.8 and 6.4 seconds. The detached tips still follow the source horizontally.
+
+Enemy sequence 172 selects common texture 3. Its two 61-key color tracks
+match the violet flare in the recording. The choice of sequence, sustained
+loop, gain and socket offset are inferred. Helmet vertices use bone 220.
+The large opening is on the character's left (+X in the rest pose).

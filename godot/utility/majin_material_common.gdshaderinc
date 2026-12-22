@@ -36,6 +36,7 @@ uniform bool use_normal_texture = false;
 uniform bool use_secondary_texture = false;
 uniform bool use_secondary_normal_texture = false;
 uniform bool use_env_sphere_texture = false;
+uniform bool use_specular_mask = false;
 uniform bool invert_utility = false;
 uniform bool use_blend = false;
 uniform bool use_vertex_alpha = false;
@@ -131,5 +132,5 @@ void fragment() {
 #endif
     METALLIC = 0.0;
     ROUGHNESS = roughness;
-    SPECULAR = specular;
+    SPECULAR = specular * (use_specular_mask ? utility : 1.0);
 }

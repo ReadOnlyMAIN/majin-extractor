@@ -111,7 +111,7 @@ tooltip_text = "Select the second speed from the PS3 table"
 [node name="Flow" type="SpinBox" parent="UI/Panel/Scroll/Margin/Controls/TarPreview"]
 layout_mode = 2
 size_flags_horizontal = 3
-tooltip_text = "Tar flow in UV cycles per second. Constructor value 0.006"
+tooltip_text = "Downward tar flow in UV cycles per second"
 step = 0.001
 max_value = 1.0
 value = 0.006
