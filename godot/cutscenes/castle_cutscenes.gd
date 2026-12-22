@@ -4,6 +4,8 @@ extends Node
 const Player := preload("res://cutscenes/cutscene_player.gd")
 const HERO := preload("res://original_files/decoded/chara/chr101/chr101.glb")
 const GUARD := preload("res://original_files/decoded/chara/chr300/chr300.glb")
+const HERO_WEAPON := preload("res://original_files/decoded/chara/chr980/chr980.glb")
+const GUARD_WEAPON := preload("res://original_files/decoded/chara/chr910/chr910.glb")
 const SCENES := [
 	preload("res://cutscenes/opening.res"),
 	preload("res://cutscenes/hiding.res"),
@@ -20,6 +22,14 @@ var _audio := preload("res://cutscenes/castle_audio.gd").new()
 
 func _ready() -> void:
 	add_child(_audio)
+	# The gameplay animation rig is hidden. Keep its attachment on the visible body.
+	var grip := BoneAttachment3D.new()
+	grip.name = "RightGrip"
+	_hero.add_child(grip)
+	grip.use_external_skeleton = true
+	grip.external_skeleton = grip.get_path_to(_hero.get_node("chr1/AnimationRig/Skeleton3D"))
+	grip.bone_name = "bone_250"
+	grip.add_child(HERO_WEAPON.instantiate())
 	_start()
 
 
@@ -39,10 +49,45 @@ func _start() -> void:
 	_hero.hide()
 	_hero.get_node("HUD").hide()
 	director.finished.connect(_resume, CONNECT_ONE_SHOT)
-	director.play(SCENES[_next], actors)
+	director.play(SCENES[_next], actors, _audio._demo)
 	var rig := director.get_node("Actor0/Skeleton3D") as Skeleton3D
 	_hero.get_node("chr1").attach_player_physics(rig, director._animation)
+	var weapon := HERO_WEAPON.instantiate() as Node3D
+	_attach(rig, "bone_250", weapon)
+	for i in range(1, actors.size()):
+		var guard := director.get_node("Actor%d/Skeleton3D" % i) as Skeleton3D
+		_attach(guard, "bone_250", GUARD_WEAPON.instantiate())
+		var tentacles = guard.get_node("ModTentacle")
+		tentacles.player = director._animation
+		tentacles.clips = {}
+		for shot in SCENES[_next].get_animation_list():
+			tentacles.clips[shot] = []
+		tentacles.phase_seed = i - 1
+		tentacles.reset_motion()
+	if _next == 2:
+		director.shot_started.connect(_transfer_weapon.bind(weapon, director.get_node("Actor1/Skeleton3D")))
 	_audio.play_demo(_next)
+
+
+func _attach(rig: Skeleton3D, bone: String, weapon: Node3D) -> void:
+	var socket := BoneAttachment3D.new()
+	socket.name = "RightGrip" if bone == "bone_250" else "EmbeddedWeapon"
+	socket.bone_name = bone
+	rig.add_child(socket)
+	if weapon.get_parent():
+		weapon.reparent(socket, false)
+	else:
+		socket.add_child(weapon)
+
+
+func _transfer_weapon(shot: int, weapon: Node3D, guard: Skeleton3D) -> void:
+	# demo52000_event at frame 935. The translation is in weapon-local centimeters.
+	if shot < 18 or weapon.get_parent().get_parent() == guard:
+		return
+	_attach(guard, "bone_002", weapon)
+	var angles := Vector3(-56.788634, -64.276842, -28.68984) * (PI / 180.0)
+	weapon.transform = Transform3D(Basis.from_euler(angles, EULER_ORDER_ZYX), Vector3.ZERO).translated_local(
+		Vector3(-0.781772, 5.346977, 32.135039) * 0.01)
 
 
 func _resume(_skipped: bool) -> void:

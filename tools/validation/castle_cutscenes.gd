@@ -1,5 +1,5 @@
 extends SceneTree
-## Run headless against the installed castle. Exercise real queues and both input types.
+## Run headless against the installed castle. Exercise shot timing and both input types.
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -38,6 +38,17 @@ func _run() -> void:
 		for modifier in rig.get_children():
 			if modifier is SkeletonModifier3D and modifier != solver:
 				assert(not modifier.active)
+		assert(director._ends[-1] == [1297, 875, 2055][index])
+		assert(absf(director._ends[-1] / 30.0 - manager._audio._demo.stream.get_length()) < 0.04)
+		var weapon := rig.get_node("RightGrip").get_child(0) as Node3D
+		assert(weapon.scene_file_path.ends_with("/chr980.glb"))
+		for i in [0, 2, 3][index]:
+			var guard := director.get_node("Actor%d/Skeleton3D" % (i + 1)) as Skeleton3D
+			assert(guard.get_node("RightGrip").get_child(0).scene_file_path.ends_with("/chr910.glb"))
+			var tentacles = guard.get_node("ModTentacle")
+			var updates: int = tentacles.updates
+			await create_timer(0.06).timeout
+			assert(tentacles.updates > updates and not tentacles.chains[0].displaced.is_empty())
 		var steps: int = solver.simulation_steps
 		await process_frame
 		await process_frame
@@ -45,17 +56,38 @@ func _run() -> void:
 		print("Physics groups ", solver.groups.size(), ", obstacles ", solver.obstacles.size())
 		var shots := player.get_animation_list()
 		assert(shots.size() == [11, 8, 33][index])
+		# A stalled render frame must catch up to the mix without accumulating cut delays.
+		manager._audio._demo.seek(1.0)
+		await create_timer(0.1).timeout
+		assert(absf(director.elapsed - manager._audio._demo.get_playback_position() + director._latency) < 0.1)
+		var start := 0
 		for shot in shots:
+			var end: int = director._ends[int(shot)]
+			if index == 2 and int(shot) == 18:
+				assert(start == 935)
+				director._present(934.99 / 30.0)
+				assert(weapon.get_parent().bone_name == "bone_250")
+				director._present(935.0 / 30.0)
+				await process_frame
+				await process_frame
+				var hand := rig.global_transform * rig.get_bone_global_pose(rig.find_bone("bone_250"))
+				assert(weapon.global_position.distance_to(hand.origin) < 0.001)
+				assert(weapon.global_basis.get_rotation_quaternion().angle_to(hand.basis.get_rotation_quaternion()) < 0.002)
+			director._present((start + end) / 60.0)
+			if index == 2:
+				assert(weapon.get_parent().bone_name == ("bone_250" if start < 935 else "bone_002"))
+				if start >= 935:
+					assert(weapon.get_parent().get_parent() == director.get_node("Actor1/Skeleton3D"))
+			start = end
 			assert(player.current_animation == shot)
-			player.advance(player.current_animation_length * 0.5)
 			await process_frame
 			await process_frame
 			assert(solver.last_clip == shot)
 			for group in solver.groups:
 				for point in group.points:
 					assert(point.is_finite())
-			if shot != shots[-1] or index == 2:
-				player.advance(player.current_animation_length * 0.5 + 0.001)
+		if index == 2:
+			director._present(start / 30.0)
 		if index < 2:
 			var key := InputEventKey.new()
 			key.keycode = KEY_ESCAPE
@@ -73,6 +105,13 @@ func _run() -> void:
 			director._process(1.01)
 		await process_frame
 		assert(manager._next == index + 1 and hero.visible and hero.can_process())
+		var grip = hero.get_node("RightGrip")
+		assert(grip.get_child(0).is_visible_in_tree() and grip.bone_idx >= 0)
+		await process_frame
+		var master := gameplay.get_parent() as Skeleton3D
+		var pose := master.global_transform * master.get_bone_global_pose(master.find_bone("bone_250"))
+		assert(grip.global_position.distance_to(pose.origin) < 0.001)
+		assert(grip.get_child(0).scene_file_path.ends_with("/chr980.glb"))
 		assert(hero.get_node("HUD").visible and root.get_camera_3d() == hero.get_node("ThirdPersonCamera"))
 		assert(not manager._audio._demo.playing)
 		for loop in manager._audio._level:

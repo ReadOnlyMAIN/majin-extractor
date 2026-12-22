@@ -36,6 +36,22 @@ placement. Falling returns to the approach point while the next map is
 unconnected. Event effects and animated props gim535 and gim649
 are outside this conversion.
 
+## Timing and equipment
+
+The baked length is the timestamp of the last key. Hold it for one frame
+before the next cut. Including frame zero gives 1297, 875 and 2055 frames
+at 30 Hz. Camera and actors follow the same monotonic position
+from the localized mix, corrected for output latency. The existing libraries
+need no rebake.
+
+Castle gameplay and the cinematic hero carry chr980 on bone_250. Each
+chr300 carries chr910 on the same grip and uses its imported ModTentacle
+with the director's shots. In demo52000_event the six records at frame
+935 (shot 018) specify the attachment to chr300. Applying the translation
+in weapon space after the ZYX rotation on Actor1 bone_002 reproduces the
+hero grip at contact. Only the cinematic weapon transfers. The temporary
+return to the castle approach still restores the equipped gameplay hero.
+
 ## Audio and casting
 
 All three demos specify chr101 as model000. The default playable body is
