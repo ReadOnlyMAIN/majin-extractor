@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Castle opening · In-game comparison</title>
+<style>
+*{box-sizing:border-box}body{max-width:1220px;margin:auto;padding:22px 2%;background:#101517;color:#edf2f2;font:15px/1.5 system-ui,sans-serif}
+h1{font:normal clamp(27px,4vw,40px) Georgia;margin:5px 0 16px}small{color:#8edaca;letter-spacing:.15em}
+nav,header,footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between}
+button,select{background:#20292e;color:#eef6f4;border:1px solid #435157;border-radius:7px;padding:9px;font:inherit;cursor:pointer}
+button:hover,select:hover{border-color:#85dccc}label,p,footer{color:#b4c3c6;font-size:14px}nav label{flex:1;min-width:175px}
+select{display:block;width:100%;margin-top:5px}nav button{align-self:flex-end}
+main{position:relative;overflow:hidden;border-radius:8px;aspect-ratio:16/9;touch-action:none;background:#070a0c;user-select:none;cursor:ew-resize;margin-top:16px;--split:50%}
+img{position:absolute;width:100%;height:100%;pointer-events:none;transform-origin:var(--origin,center);transform:scale(var(--zoom,1))}
+#clip{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+b{position:absolute;background:#11171bee;padding:7px 12px;top:12px;left:12px;font-size:13px;border-radius:5px;pointer-events:none}
+#right{right:12px;left:auto}#bar{position:absolute;inset:0 auto 0 var(--split);width:2px;background:#99f5dd}
+#bar:before{content:'‹ ›';position:absolute;top:50%;transform:translate(-50%,-50%);border-radius:50%;width:36px;line-height:36px;text-align:center;background:#a5ebd9;color:#102729;font-weight:bold}
+input{width:100%;accent-color:#91decc;cursor:pointer;margin:12px 0}a{color:#98e1cd}footer{gap:14px}
+</style>
+<header><div><small>MAP 513 &nbsp; / &nbsp; GODOT 4.8 &nbsp; / &nbsp; FORWARD+</small><h1>Castle opening</h1></div>
+<div><button id="compare">Original / ×4</button> <button id="normal">Normals only · ×4</button> <button id="both">×2 / ×4</button></div></header>
+<nav><label>Camera<select id="shot"><option value="">Gameplay</option><option value="-floor">Floor</option><option value="-wall">Torchlight</option><option value="-rubble">Rubble</option><option value="-stone">Stonework</option></select></label>
+<label>Left · A<select id="a"></select></label><button id="swap" aria-label="Swap sides">⇄</button><label>Right · B<select id="b"></select></label>
+<button id="reset">Reset zoom</button></nav>
+<main id="view"><img id="second" alt="B"><div id="clip"><img id="first" alt="A"></div><b id="left"></b><b id="right"></b><div id="bar"></div></main>
+<input type="range" min="0" max="1000" value="500" id="wipe" aria-label="Comparison split">
+<footer><a id="openA" target="_blank">Open A · PNG</a><span>Drag to compare. Scroll or double-click to zoom at the pointer.</span><a id="openB" target="_blank">Open B · PNG</a></footer>
+<p>1152 × 648 · Unedited game captures. Compare the same scale across versions to isolate the normal maps. The four detail views use fixed cameras and the original scene lights. Animation timing may vary in gameplay.</p>
+<script>
+const $=id=>document.getElementById(id)
+const a=$('a'),b=$('b'),view=$('view'),wipe=$('wipe'),shot=$('shot')
+const variants={'current/test-0':'Original','previous/test-2':'Previous ×2','previous/test-4':'Previous ×4','current/test-2':'BC1 corrected ×2','current/test-4':'BC1 corrected ×4'}
+for(const s of [a,b])for(const [id,title] of Object.entries(variants))s.add(new Option(title,id))
+function load(){
+ for(const [s,img,label,link] of [[a,'first','left','openA'],[b,'second','right','openB']]){
+  $(img).src=$(link).href=s.value+shot.value+'.png'
+  $(label).textContent=variants[s.value]
+ }
+}
+function pair(x,y){a.value=x;b.value=y;load()}
+$('compare').onclick=()=>pair('current/test-0','current/test-4')
+$('normal').onclick=()=>pair('previous/test-4','current/test-4')
+$('both').onclick=()=>pair('current/test-2','current/test-4')
+$('swap').onclick=()=>pair(b.value,a.value)
+a.onchange=b.onchange=load
+shot.onchange=()=>{zoom(1);load()}
+wipe.oninput=()=>view.style.setProperty('--split',wipe.value/10+'%')
+function drag(e){
+ const r=view.getBoundingClientRect()
+ wipe.value=1000*(e.clientX-r.left)/r.width
+ wipe.oninput()
+}
+view.onpointerdown=e=>{view.setPointerCapture(e.pointerId);drag(e)}
+view.onpointermove=e=>{if(view.hasPointerCapture(e.pointerId))drag(e)}
+let scale=1
+function zoom(value,e){
+ if(scale===1&&e){
+  const r=view.getBoundingClientRect()
+  view.style.setProperty('--origin',100*(e.clientX-r.left)/r.width+'% '+100*(e.clientY-r.top)/r.height+'%')
+ }
+ scale=Math.max(1,Math.min(6,value))
+ view.style.setProperty('--zoom',scale)
+}
+view.onwheel=e=>{e.preventDefault();zoom(scale*Math.exp(-e.deltaY*.002),e)}
+view.ondblclick=e=>zoom(scale===1?2:1,e)
+$('reset').onclick=()=>zoom(1)
+$('compare').onclick()
+</script></html>

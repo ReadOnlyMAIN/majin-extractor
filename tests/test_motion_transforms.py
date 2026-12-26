@@ -30,8 +30,26 @@ class ScalarSamplingTests(unittest.TestCase):
     def test_implicit_group_is_not_scalar_zero(self):
         with self.assertRaises(UnsupportedMotion):
             sample_scalar(track(0, 1), 0)
-        for mode, value in ((0, 0), (2, math.pi/2), (3, math.pi), (4, -math.pi/2)):
+        for mode, value in ((0, 0), (2, math.pi/2), (3, math.pi), (4, 3*math.pi/2)):
             self.assertEqual(sample_scalar(track(0, mode), 10), value)
+
+    def test_constants_match_ps3_descriptor_lookup(self):
+        from tools.research.tar_cpu_inspect import ElfMemory
+
+        path = ROOT.parents[2] / 'output/research/motion-names/EBOOT.elf'
+        if not path.is_file():
+            self.skipTest('Local PS3 executable absent')
+        elf = ElfMemory(path.read_bytes())
+        # Guard the TOC load, descriptor read, comparison and indexed lookup.
+        for pc, instruction in ((0x71A21C, 0x80E2E2F4), (0x71A250, 0x816A0000),
+                                (0x71A258, 0x2F8B0005), (0x71A270, 0x5560103A),
+                                (0x71A280, 0x7C07482E), (0x71A284, 0x900A000C)):
+            self.assertEqual(elf.word(pc), instruction)
+        table = elf.word(0xE98EC8 - 7436)
+        for mode in (0, 2, 3, 4):
+            pointer = elf.word(table + 4 * mode)
+            self.assertEqual(struct.pack('>f', sample_scalar(track(0, mode), 0)),
+                             elf.read(pointer, 4))
 
     def test_linear_and_hermite_use_different_between_key_values(self):
         linear = track(0, 6, [0, 30], [0, 1])
@@ -157,6 +175,17 @@ class IKGeometryTests(unittest.TestCase):
 class TransformCorpusTests(unittest.TestCase):
     def package(self, name):
         return parse_motion_package(ROOT / f'motionPackage/{name}/BigEndian/{name}')
+
+    def test_tar_idle_outer_brow_stays_on_its_side(self):
+        package = self.package('chr100')
+        block = next(b for b in package.curve_blocks if b.slot_index == 113)
+        clip = decode_transform_clip(package, block)
+        translations = {package.skeleton.bone_ids[c['joint']]: c['values']
+                        for c in clip['channels'] if c['path'] == 'translation'}
+        # Mode 4 is a translation in cm here. The opposite brow uses a literal.
+        for point in translations[125]:
+            self.assertAlmostEqual(point[2], 4.71238899, places=6)
+            self.assertLess(abs(point[2] + translations[155][0][2]), 0.21)
 
     def test_variable_layout_pins_correct_humanoid_bones(self):
         package = self.package('chr301')

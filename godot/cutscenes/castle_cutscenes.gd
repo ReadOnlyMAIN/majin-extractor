@@ -1,6 +1,7 @@
 extends Node
 ## Map-local staging, in the same coordinate system as the castle geometry.
 
+const Checkpoint := preload("res://cutscenes/checkpoint.gd")
 const Player := preload("res://cutscenes/cutscene_player.gd")
 const HERO := preload("res://original_files/decoded/chara/chr101/chr101.glb")
 const GUARD := preload("res://original_files/decoded/chara/chr300/chr300.glb")
@@ -17,7 +18,7 @@ const ENTRANCES := [Vector3.ZERO, Vector3(-90.44, -3.35, -44.44), Vector3(-34.06
 @onready var _hero: CharacterBody3D = $"../Player"
 @onready var _map: Node3D = $"../Map513"
 var _next := 0
-var _audio := preload("res://cutscenes/castle_audio.gd").new()
+@onready var _audio := preload("res://cutscenes/castle_audio.gd").new()
 
 
 func _ready() -> void:
@@ -30,6 +31,15 @@ func _ready() -> void:
 	grip.external_skeleton = grip.get_path_to(_hero.get_node("chr1/AnimationRig/Skeleton3D"))
 	grip.bone_name = "bone_250"
 	grip.add_child(HERO_WEAPON.instantiate())
+	if get_tree().has_meta("resume_castle"):
+		get_tree().remove_meta("resume_castle")
+		var saved := Checkpoint.read()
+		if not saved.is_empty():
+			_next = saved.next
+			_hero.global_transform = saved.pose
+			_audio.resume_level()
+			set_physics_process(_next < SCENES.size())
+			return
 	_start()
 
 
@@ -59,6 +69,7 @@ func _start() -> void:
 		_attach(guard, "bone_250", GUARD_WEAPON.instantiate())
 		var tentacles = guard.get_node("ModTentacle")
 		tentacles.player = director._animation
+		tentacles.opposite_shoulder = guard.find_bone("bone_041")
 		tentacles.clips = {}
 		for shot in SCENES[_next].get_animation_list():
 			tentacles.clips[shot] = []
@@ -67,6 +78,10 @@ func _start() -> void:
 	if _next == 2:
 		director.shot_started.connect(_transfer_weapon.bind(weapon, director.get_node("Actor1/Skeleton3D")))
 	_audio.play_demo(_next)
+	if _next < 2 and _audio._settings.values.subtitles:
+		var subtitles := preload("res://cutscenes/subtitles.gd").new()
+		director.add_child(subtitles)
+		subtitles.start(_next, director, _audio._settings.values)
 
 
 func _attach(rig: Skeleton3D, bone: String, weapon: Node3D) -> void:
@@ -99,4 +114,6 @@ func _resume(_skipped: bool) -> void:
 	_hero.show()
 	_hero.get_node("HUD").show()
 	_next += 1
+	if _audio._settings.values.autosave:
+		Checkpoint.write(_next, _hero.global_transform)
 	set_physics_process(_next < SCENES.size())

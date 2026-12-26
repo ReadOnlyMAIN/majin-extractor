@@ -54,7 +54,7 @@ largeur expliquent les anciens décalages et les supposées permutations FK/IK.
   rotations locales absolues. **43 ancres indépendantes non commutatives**
   reproduisent le quaternion local DDM à <1e-4 rad ; chacune rejette les onze
   autres combinaisons ordre/unité à >0,01 rad.
-- Descripteur scalaire `0` = zéro ; `2/3/4` = +π/2, +π, −π/2.
+- Descripteur scalaire `0` = zéro ; `2/3/4` = +π/2, +π, 3π/2.
   `1` n'est ni un scalaire nul, ni une tenue de la valeur précédente.
 - Le squelette commence par deux octets, puis **N−1** couples parent/flags.
   L'ancien parseur perdait le parent/flag du premier enfant.

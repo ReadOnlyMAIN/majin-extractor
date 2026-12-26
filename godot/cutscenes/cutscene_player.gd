@@ -16,6 +16,7 @@ var _soundtrack: AudioStreamPlayer
 var _latency := 0.0
 var _shots: PackedStringArray
 var _ends := PackedInt32Array()
+var _rigs: Array[Skeleton3D] = []
 var _index := -1
 var _held := 0.0
 var _source := -2
@@ -57,6 +58,10 @@ func play(library: AnimationLibrary, actors: Array[PackedScene], soundtrack: Aud
 		var actor := actors[i].instantiate()
 		actor.name = "Actor%d" % i
 		add_child(actor)
+		var rig := actor.get_node_or_null("Skeleton3D") as Skeleton3D
+		if rig:
+			rig.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL
+			_rigs.append(rig)
 	_animation.add_animation_library(&"", library)
 	_soundtrack = soundtrack
 	_latency = AudioServer.get_output_latency()
@@ -73,6 +78,7 @@ func play(library: AnimationLibrary, actors: Array[PackedScene], soundtrack: Aud
 
 
 func _present(seconds: float) -> void:
+	var previous := elapsed
 	elapsed = maxf(elapsed, seconds)
 	var frame := elapsed * 30.0
 	if frame >= _ends[-1]:
@@ -89,6 +95,11 @@ func _present(seconds: float) -> void:
 	_animation.seek(minf((frame - start) / 30.0, _animation.current_animation_length), true)
 	if changed:
 		shot_started.emit(index)
+	# Audio can repeat a timestamp or advance by several render frames.
+	# Never integrate the previous shot's time against the new pose.
+	var step := elapsed - maxf(previous, start / 30.0)
+	for rig in _rigs:
+		rig.advance(step)
 
 
 func _input(event: InputEvent) -> void:

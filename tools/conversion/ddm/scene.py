@@ -390,6 +390,7 @@ def analyze_file(
         roughness=getattr(args, "roughness", None),
         excluded_materials=excluded_materials,
         preserve_source_origin=is_instance_asset,
+        map_pbr=bool(sections) and path.stem.lower().startswith("map") and not uses_godot_materials(args),
     )
     if uses_godot_materials(args):
         report["godot_materials"] = write_godot_material_assets(

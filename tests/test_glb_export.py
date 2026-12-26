@@ -316,6 +316,23 @@ class GlbExportTests(unittest.TestCase):
         self.assertNotIn('uri', doc['buffers'][0])
         self.assertNotIn('uri', doc['images'][0])
 
+    def test_map_texture_is_not_tinted_by_shader_template_or_blend_weights(self):
+        vertices = [vertex(p) for p in ((0, 0, 0), (1, 0, 0), (0, 1, 0))]
+        vertices[0]['color'] = 0xff000000
+        materials = [{'index': 0, 'phong': {'diffuse': [1, 1, 0]},
+                      'textures': [{'role': 'diffuse', 'output': 'floor.png'}]}]
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'map513.glb'
+            write_glb(path, vertices, [part(0, [(0, 1, 2)])], materials, 'map513', 1,
+                      image_data={'floor.png': b'\x89PNG\r\n\x1a\n'}, map_pbr=True)
+            doc, blob = read_glb(path)
+        material = doc['materials'][0]
+        self.assertEqual(material['pbrMetallicRoughness']['baseColorFactor'], [1] * 4)
+        self.assertEqual(material['extras']['legacy_phong']['diffuse'], [1, 1, 0])
+        attrs = doc['meshes'][0]['primitives'][0]['attributes']
+        self.assertNotIn('COLOR_0', attrs)
+        self.assertEqual(values(doc, blob, attrs['_DDM_COLOR'])[0], (1, 0, 0, 0))
+
     def test_roughness_override_and_phong_fallback(self):
         vertices = [vertex(p) for p in ((0, 0, 0), (1, 0, 0), (0, 1, 0))]
         materials = [{'index': 0, 'pbr_estimate': {'roughness': 0.25}}]

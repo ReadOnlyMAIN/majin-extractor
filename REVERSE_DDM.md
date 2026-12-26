@@ -1339,19 +1339,17 @@ for the PS3 — which is why the PSX-era interpretation below is worth testing.
 ## 27.8 PSX-style payload-free angle constants
 
 The animation scalar stream (`motionPackage/<name>/BigEndian/<name>`) encodes
-each channel with a 3-bit descriptor. Modes `1..4` carry **no payload** and
-decode to a fixed set of quarter-turn angles:
+each channel with a 3-bit descriptor. Modes `0..4` carry **no payload**.
+Mode 1 denotes an implicit transform group. The other four values also
+occur in translations, where wrapping angles would change the pose.
+See [the PS3 constant table](research/TRANSFORM_LAYOUT_FINDINGS.md).
 
 ```text
-mode 1 -> 0
+mode 0 -> 0
 mode 2 -> +pi/2
 mode 3 -> +pi
-mode 4 -> -pi/2
+mode 4 -> 3*pi/2
 ```
-
-These are precisely the redundant Euler/quaternion constants a PSX-era (or
-PS2-era) quantised rotation encoder emits to avoid storing ±90°/180° values. The
-mode histogram confirms they are used heavily on **every** character:
 
 | Character | mode 1 | mode 2 | mode 3 | mode 4 |
 | --- | ---: | ---: | ---: | ---: |

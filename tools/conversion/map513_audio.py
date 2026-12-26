@@ -7,13 +7,15 @@ from pathlib import Path
 from .title_audio import decode, write_audio
 
 LANGUAGES = {"en": "en", "fr": "fr", "de": "ge", "es": "sp", "it": "it",
-             "nl": "du", "pt": "po", "ru": "ru"}
+             "nl": "du", "pt": "po", "ru": "ru", "ja": "jp"}
 DEMOS = {"opening": 529, "hiding": 523, "falling": 520}
 
 
-def extract(root: Path, output: Path):
+def extract(root: Path, output: Path, packs: Path | None = None):
     output.mkdir(parents=True, exist_ok=True)
     source = root / "package/PS3_GAME/USRDIR/finalizedPS3/KB/sound/ps3"
+    if not (source / "rtd_jp").is_dir() and not (packs and (packs / "ja/source/ps3/rtd_jp").is_dir()):
+        raise FileNotFoundError("Japanese voices are required. Supply the language_packs directory.")
     kb = root / "decompressed/KB"
     music = (source / "bgm/eb55bee1.gtd").read_bytes()
     if music[176:182] != b"BGM001":
@@ -37,7 +39,11 @@ def extract(root: Path, output: Path):
         ids = re.findall(rb"\d{10}", events)
         stream = f"{int(ids[-1]):08x}"
         for locale, suffix in LANGUAGES.items():
-            data = (source / f"rtd_{suffix}/{stream}_{suffix}.gtd").read_bytes()
+            relative = Path(f"rtd_{suffix}/{stream}_{suffix}.gtd")
+            track = source / relative
+            if packs and (packs / locale / "source/ps3").is_dir():
+                track = packs / locale / "source/ps3" / relative
+            data = track.read_bytes()
             if not data[176:].startswith(f"rtd_{number}[".encode()):
                 raise ValueError(f"Unexpected audio for {demo}")
             pcm, rate = decode(data, 192, 6)
@@ -45,4 +51,4 @@ def extract(root: Path, output: Path):
 
 
 if __name__ == "__main__":
-    extract(Path("game_files"), Path(sys.argv[1]))
+    extract(Path("game_files"), Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else None)

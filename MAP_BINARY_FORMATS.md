@@ -395,3 +395,56 @@ map102_battle* / map102_path (DAB + PVN)
    `effect` et `RetryPoint` vers des ressources ou scènes Godot.
 7. Décoder DAB et PVN pour reconstruire les groupes d'ennemis, leurs points de
    spawn et leurs chemins de déplacement.
+
+## Opening castle — map513
+
+The PS3 package directory is `PS3_GAME/USRDIR/finalizedPS3/KB/package/`.
+Extract `start.pak` and read `KB/demo/demo_id` as a big-endian HSC table
+(11 columns, offsets relative to 0x80). Columns 0, 1 and 3 give the demo
+ID, map ID and English label. After the 2D introduction, rows 9, 11 and 13
+identify the first in-engine sequence.
+
+| Demo | Map | Label |
+| --- | --- | --- |
+| 52900 | 513 | 513New-OpeningDemo |
+| 52300 | 513 | 513HidingfromEnemies |
+| 52000 | 513 | 513New-FallingDemo |
+
+The table next lists 510, 511, 512 and 514 before the escape to 101.
+The tutorial opcode in scenario0501 alone does not establish the start map.
+
+- `map513_0.pak` contains `KB/map/map513/map513` (DDM) and `map513_hit`
+  (CGB, 4,001 vertices and 5,754 triangles). CGB positions are already in meters.
+- `map513_1.pak` contains `KB/data/map/map0513/retrypoint` and
+  `KB/data/scenario/scenario0513/script/scr0004`. The first Init position
+  divided by 100 is (-77.548247, -3.452930, -41.912300). The quaternion
+  (0, 0.707107, 0, 0.707107) maps positive Z to positive X.
+- For a new game, use the last `KB/chara/chr101/chr101` placement in
+  `KB/demo/demo52900/demo52900`, before the `gim649` track. Position in
+  meters: (-65.352451, 0.435492, -85.309219). Quaternion (x,y,z,w):
+  (0, 0.923904, 0, -0.382625). This is the last authored shot placement.
+  Any additional runtime adjustment at the first playable frame is unknown.
+  The remake subtracts that position and rotates the world by -90 degrees
+  around Y, mapping the gallery to negative Z. Player yaw is 2.356068 radians.
+  The capsule settles 3.7 cm onto the original hit mesh.
+- The first three 0x70-byte records at 0x110 in `map513.resource_f4fa1318`
+  have color-like triples at +0x14 and positions at +0x50. These guide the
+  stairwell, hall and exit lighting. The next record contains two color-like
+  triples at 0x278 and 0x288. Their semantics remain uncertain. The directional
+  fill, shaft, fog, sconces and intensities are artistic choices in Godot.
+
+With the extracted KB tree including `texture/common/start` and
+`texture/common/area5`, run from the repository root:
+
+```bash
+python tools/conversion/ddm_to_3d.py game_files/decompressed/KB/map/map513/map513 output/decoded/map --final --object-mode submeshes --roughness 0.8
+godot --headless --script tools/conversion/cgb_to_collision.gd -- game_files/decompressed/KB/map/map513/map513_hit output/decoded/map/map513/map513_hit.res
+```
+
+For textured map PBR exports, the legacy shader template stays in extras
+and vertex weights use the custom _DDM_COLOR attribute to avoid tinting
+albedo or cutting holes via glTF vertex alpha. The Godot shader export
+retains COLOR_0. For the portable GLB in Godot 4.8, clear the external
+material import script and select Embed as Basis Universal for embedded
+images. Use the collision shape on a StaticBody3D. Lighting and roughness
+are preview settings. This conversion excludes scripted events and props.

@@ -473,6 +473,9 @@ func _sync_poses() -> void:
 		# Transfer deformation in skeleton space, not absolute local transforms.
 		# Clean/contaminated rigs have different bind axes (jaw bone_120 is
 		# rotated by 180 degrees) and some additional intermediary bones.
+		# The gameplay upper lid (161) corresponds to cinematic 157.
+		# Cinematic 161 is the lower lid and follows its parent at rest.
+		var remap_lid := character_family == "chr1" and target.find_bone("bone_157") >= 0
 		var pending: Array[int] = []
 		for root_bone in target.get_parentless_bones():
 			pending.append(root_bone)
@@ -481,7 +484,13 @@ func _sync_poses() -> void:
 			var index: int = pending.pop_front()
 			var parent := target.get_bone_parent(index)
 			var parent_pose: Transform3D = globals.get(parent, Transform3D.IDENTITY)
-			var source := _skeleton.find_bone(target.get_bone_name(index))
+			var bone_name := target.get_bone_name(index)
+			var source := _skeleton.find_bone(bone_name)
+			if remap_lid:
+				if bone_name == "bone_157":
+					source = _skeleton.find_bone("bone_161")
+				elif bone_name == "bone_161":
+					source = -1
 			var desired: Transform3D
 			if source >= 0:
 				desired = (_skeleton.get_bone_global_pose(source)

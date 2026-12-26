@@ -4,7 +4,7 @@ extends Node
 const Settings := preload("res://main_menu/menu_settings.gd")
 const DIRECTORY := "res://cutscenes/audio/"
 const DEMOS := ["opening", "hiding", "falling"]
-const LANGUAGES := ["en", "fr", "de", "es", "it", "nl", "pt", "ru"]
+const Voices := preload("res://language_packs/voice_packs.gd")
 
 var _settings := Settings.new()
 var _level: Array[AudioStreamPlayer] = []
@@ -16,7 +16,7 @@ func _ready() -> void:
 	_demo.volume_db = _settings.volume("voices")
 	_add_loop("music", _settings.volume("music") - 7.0)
 	for index in [0, 1, 2, 3, 12]:
-		_add_loop("ambience_%d" % index, _settings.volume("effects") - (16.0 if index == 12 else 27.0))
+		_add_loop("ambience_%d" % index, _settings.volume("ambience") - (16.0 if index == 12 else 27.0))
 
 
 func _add_loop(track: String, gain: float) -> void:
@@ -28,13 +28,11 @@ func _add_loop(track: String, gain: float) -> void:
 
 
 func play_demo(index: int) -> void:
-	var locale := TranslationServer.get_locale().get_slice("_", 0)
-	if locale not in LANGUAGES:
-		locale = "en"
+	var path := Voices.track(DEMOS[index])
 	for player in _level:
 		if player.playing:
 			player.stream_paused = true
-	_demo.stream = load(DIRECTORY + "%s_%s.res" % [DEMOS[index], locale])
+	_demo.stream = load(path)
 	_demo.play()
 
 

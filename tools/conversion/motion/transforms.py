@@ -14,7 +14,8 @@ from .resource import UnsupportedMotion
 
 
 SOURCE_FPS = 30.0
-IMPLICIT_SCALARS = {0: 0.0, 2: math.pi / 2, 3: math.pi, 4: -math.pi / 2}
+# Mode 4 is also used for translations. Wrapping it to -pi/2 moves vertices.
+IMPLICIT_SCALARS = {0: 0.0, 2: math.pi / 2, 3: math.pi, 4: 3 * math.pi / 2}
 
 
 def sample_scalar(track: ScalarTrack, frame: float,

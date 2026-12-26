@@ -59,7 +59,7 @@ func _ready() -> void:
 	tentacle_toggle.toggled.connect(func(enabled: bool):
 		if tentacles:
 			tentacles.enabled = enabled
-			tentacles.reset_motion(player.current_animation_position))
+			tentacles.reset_pose_history())
 	fast_toggle.toggled.connect(func(enabled: bool):
 		if tentacles:
 			tentacles.fast = enabled)
@@ -112,11 +112,24 @@ func _ready() -> void:
 	_refresh_characters()
 
 
+func _is_equipment_folder(id: String) -> bool:
+	if id.length() != 6 or not id.begins_with("chr") or not id.substr(3).is_valid_int():
+		return false
+	if id.begins_with("chr9"):
+		return true
+	# Keep individual models available in partial imports without a player scene.
+	if id.begins_with("chr1") or id.begins_with("chr72") or id.begins_with("chr74"):
+		return ResourceLoader.exists(characters_directory.path_join("chr1.tscn"), "PackedScene")
+	return id.begins_with("chr2") and ResourceLoader.exists(characters_directory.path_join("chr2.tscn"), "PackedScene")
+
+
 func _find_glbs(directory: String, result: Array[String]) -> void:
 	# Resolve imported names in exported packs as well as in the editor.
 	for entry in ResourceLoader.list_directory(directory):
 		if entry.ends_with("/"):
-			_find_glbs(directory.path_join(entry.trim_suffix("/")), result)
+			var folder := entry.trim_suffix("/")
+			if directory != characters_directory or not _is_equipment_folder(folder):
+				_find_glbs(directory.path_join(folder), result)
 		elif entry.get_extension().to_lower() == "glb":
 			result.append(directory.path_join(entry))
 
@@ -137,6 +150,11 @@ func _refresh_characters() -> void:
 		var label := path.trim_prefix(characters_directory + "/").get_basename()
 		if path.get_base_dir().get_file() == path.get_file().get_basename():
 			label = path.get_file().get_basename()
+		match label:
+			"chr1", "chr100", "chr101":
+				label += " — Tepeu"
+			"chr2", "chr200":
+				label += " — Teotl (Majin)"
 		characters.add_item(label)
 	if paths.is_empty():
 		_clear_model()
@@ -284,7 +302,10 @@ func _setup_weapons() -> void:
 			if asset in ["chr990", "chr991", "chr992"]:
 				label += " [DLC placeholder]"
 			dropdown.add_item(label)
-			dropdown.set_item_metadata(dropdown.item_count - 1, asset)
+			dropdown.set_item_metadata(dropdown.item_count - 1, {"asset": asset, "stowed": false})
+			if hand_equipment.can_stow(hand, asset):
+				dropdown.add_item("%s (%s)" % [asset, tr("stowed")])
+				dropdown.set_item_metadata(dropdown.item_count - 1, {"asset": asset, "stowed": true})
 		dropdown.select(0 if not options.is_empty() else -1)
 		supported = supported or not options.is_empty()
 	equipment.get_node("EquipmentNote").visible = supported and not hand_equipment.compatibility_confirmed()
@@ -296,7 +317,8 @@ func _setup_weapons() -> void:
 
 func _equip_weapon(index: int, hand: String) -> void:
 	var dropdown: OptionButton = equipment.get_node(hand.capitalize() + "Weapon")
-	hand_equipment.equip(hand, dropdown.get_item_metadata(index))
+	var choice: Dictionary = dropdown.get_item_metadata(index)
+	hand_equipment.equip(hand, choice.asset, choice.stowed)
 
 
 func _change_render_mode(enabled: bool) -> void:
@@ -487,14 +509,14 @@ func _seek(value: float) -> void:
 	if not player.is_playing():
 		player.play(clip)
 	player.seek(value, true)
-	_reset_tar_preview(value)
+	_reset_tar_preview()
 	hand_equipment.update_attachment()
 	_apply_speed()
 
 
-func _reset_tar_preview(time := 0.0) -> void:
+func _reset_tar_preview() -> void:
 	if tentacles:
-		tentacles.reset_motion(time)
+		tentacles.reset_pose_history()
 
 
 func _root_position() -> Vector3:

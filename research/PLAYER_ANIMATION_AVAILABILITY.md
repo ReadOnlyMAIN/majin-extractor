@@ -52,3 +52,20 @@ The user supplied semantic anchors, and specifically asked that the expected
 PPU numeric selection path and negative name searches are documented in
 [PLAYER_MOTION_SELECTION_FINDINGS.md](PLAYER_MOTION_SELECTION_FINDINGS.md).
 This investigation adds no exported names or manual overrides.
+
+## Literal scan and character labels
+
+The local chr100 sequence contains 414 distinct ASCII identifiers matching
+`c100_[0-9]{4}_\w+`. A case-insensitive search of the other 9,671 files under
+`game_files/decompressed/KB` found no additional occurrences in ASCII or
+zero-interleaved ASCII. This leaves numeric selections, other encodings and
+resources outside that directory open. No source names were assigned to the
+86 unbound physical segments.
+
+The French PS3 localization `KB/conf/kb_text_fr` contains both “Tepeu” and
+“Moi Teotl.” The [costume tables](PLAYER_MODEL_USAGE.md) identify the
+playable family, and chr200 has the companion's fire, wind and thunder
+actions including `c200_0020_glad_breath_fire_00` and
+`c200_0030_sp_MG_thunder_00`. The [release review](https://www.psu.com/reviews/majin-and-the-forsaken-kingdom-review/)
+also identifies Teotl as the Majin. These are display labels derived from
+the roles, not strings read from a CHR ID-to-name table.

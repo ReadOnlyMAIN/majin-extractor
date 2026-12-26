@@ -1,0 +1,9 @@
+config_version=5
+[application]
+config/name="Majin Settings Preview"
+run/main_scene="res://preview.tscn"
+run/max_fps=60
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"

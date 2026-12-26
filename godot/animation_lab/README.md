@@ -70,9 +70,14 @@ camera displacement was zero with follow off and 0.52065 m with follow on for
 the sampled walking pose. The final run produced no game errors. These are
 viewer checks, not proof of fidelity for every source animation.
 
-The picker includes each imported CHR model, including equipment and costume
-pieces. Select the assembled chr1 or chr2 scene for customization and shared
-animations. Standalone parts can have no animation tracks. ResourceLoader
+The picker lists **chr1 — Tepeu** and **chr2 — Teotl (Majin)** once each.
+The labels use the French PS3 text in `KB/conf/kb_text_fr` and the player
+costume and companion ability evidence described in
+[the player audit](../../research/PLAYER_ANIMATION_AVAILABILITY.md).
+Scene paths and animation identifiers are unchanged. Select a character to
+change body variants. The chr72x and chr74x accessories belong to chr1.
+Partial imports without the corresponding assembled scene still list its parts.
+Hand equipment (chr9xx) appears only in the equipment panel. ResourceLoader
 resolves the original scene names inside exported packs.
 The right panel provides **Body costume**, **Head accessory**,
 **Bracelets**, and a **Cinematic rendering** switch enabled by default.
@@ -102,7 +107,7 @@ project. `research/PLAYER_MODEL_USAGE.md` explains the original family selection
 
 **Upscaled textures ×4 (chr100)** switches the displayed instance between
 original textures and `res://original_files/decoded/chara/chr100/textures_upscaled/`.
-It works with the standalone chr100 entry and chr1's chr100 gameplay body.
+Select chr1 and switch to the chr100 gameplay body to use it.
 Other costumes retain their own textures. The selection survives character,
 equipment and render-mode changes; playback is not restarted.
 
@@ -141,8 +146,8 @@ on a worker thread. AI edits may alter fine relief and require on-model review.
 ## Hand equipment
 
 The right panel exposes **Right hand weapon** and **Left hand accessory**,
-with **None** to remove an item. Imported `chr9xx` models are discovered beside
-the characters and excluded from the character list. The user's confirmed
+with **None** to remove an item. Select the wearer first, then choose an
+imported `chr9xx` item in the hand dropdown. The user's confirmed
 compatibility table is stored in `hand_equipment.gd`:
 
 | Character | Right hand | Left hand |
@@ -152,12 +157,22 @@ compatibility table is stored in `hand_equipment.gd`:
 | chr301 | chr910 | chr920 |
 | chr302 | chr911 | chr921 |
 | chr303 | chr912 | chr922 |
+| chr330–332 | chr950, chr951, chr952 | chr940, chr941, chr942 |
+| chr580 | chr960 | none |
+| chr590 | chr970 | chr970 |
 
-All slots start empty; **None** remains available. chr900/905/980/990–992 are
-exclusive to chr1, including during previews on other characters. Unmapped chr3
-rigs retain a preview of the remaining right-hand items and chr920–922 shields
-on hand chains with an authored grip bone. Their panel explicitly says compatibility is unconfirmed,
-so these candidates are not presented as recovered game equipment restrictions.
+All slots start empty. **None** removes the item from the selected hand.
+The chr1, chr33x, chr580 and chr590 rows are exclusive to their respective
+groups. Each chr590 hand can hold a separate chr970 at the same time.
+Unmapped rigs with authored grips can preview the remaining candidates.
+Their panel marks compatibility as unconfirmed.
+
+For chr590, select **chr970 (stowed)** independently in either hand menu
+to carry the weapon at the hip. Select **chr970** to draw the same instance.
+The right hand switches between bone_250 and bone_253, the left between
+bone_251 and bone_252. Both hip anchors follow the pelvis (bone_004).
+The user confirmed their purpose. The side assignment matches the rest pose
+and the nearest hand positions in the chanbara clips. Changes are manual.
 
 The controller uses the authored model origin without recentering or rescaling.
 Right-hand items follow the authored palm grip `bone_250`, a child of hand 45
@@ -213,6 +228,9 @@ PackedScene, plays a clip and verifies secondary motion and pause.
 The standalone viewer offers Tentacles, Fast and Flow. Fast selects the
 second speed target. The original gameplay triggers and RNG state are
 unavailable, so playback starts at the first speed with a deterministic
-seed. Scrubbing resets the simulation history. The integration uses the
-animation sampling rate as the update clock. Root tracks drive the chain. Explicit tracks on
+seed. Waves and tar flow use elapsed skeleton time independently of clip
+playback. Pause freezes the base pose. Changing playback speed leaves the
+waves at their own speed. Seeking, restarting or switching clips clears
+interpolated positions while keeping the wave and UV phases. The solver
+uses fixed steps at the source sampling rate. Root tracks drive the chain. Explicit tracks on
 downstream bones or helper rotations take priority over procedural motion. Unknown operations remain in the report.

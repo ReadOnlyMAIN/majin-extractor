@@ -76,6 +76,16 @@ func _initialize() -> void:
 		drip.hide()
 	lab.paused = true
 	lab._apply_speed()
+	for frame in 6:
+		await process_frame
+	var phase: float = modifier.chains[0].phase
+	var uv: float = modifier.phase_uv
+	lab._seek(0.25)
+	lab._restart()
+	if modifier.chains[0].phase != phase or modifier.phase_uv != uv:
+		push_error("Seeking or restarting reset the wave clock")
+		quit(1)
+		return
 	lab.player.active = false
 	rig.reset_bone_poses()
 	modifier.reset_motion()
@@ -85,10 +95,8 @@ func _initialize() -> void:
 	for chain in modifier.chains:
 		rest.append(chain.displaced[-1])
 	# Step the solver against a frozen rig to isolate the wave from animation.
-	lab.player.speed_scale = 1.0
 	for frame in 30:
 		await process_frame
-	lab.player.speed_scale = 0.0
 	var min_motion := INF
 	var ticks: int = modifier.updates
 	for i in 4:
@@ -101,7 +109,7 @@ func _initialize() -> void:
 	await process_frame
 	await process_frame
 	print("Minimum tip motion (m): ", min_motion, " ticks: ", ticks)
-	if modifier.updates != ticks:
+	if modifier.updates <= ticks:
 		quit(1)
 		return
 	# At 60 fps the fixed seed moves all four tips by at least 6.3 cm
@@ -109,6 +117,7 @@ func _initialize() -> void:
 	if min_motion < (0.05 if ticks == 15 else 0.001):
 		quit(1)
 		return
+	modifier.flow_rate = 0.0
 	modifier.set_tar_phase(0.0)
 	if DisplayServer.get_name() != "headless":
 		lab.set_process(false)

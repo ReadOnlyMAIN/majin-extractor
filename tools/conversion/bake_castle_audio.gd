@@ -15,7 +15,22 @@ func _initialize() -> void:
 		stream.loop = file.begins_with("ambience_") or file == "music.ogg"
 		if file == "music.ogg":
 			stream.loop_offset = loop_start
-		var path := args[1].path_join(file.get_basename() + ".res")
+		var directory := args[1].path_join("cutscenes/audio")
+		var name := file.get_basename()
+		if not stream.loop:
+			directory = args[1].path_join("language_packs/%s/cutscenes" % name.get_slice("_", 1))
+			name = name.get_slice("_", 0)
+		if DirAccess.make_dir_recursive_absolute(directory) != OK:
+			push_error("Cannot create " + directory)
+			quit(1)
+			return
+		if not stream.loop and not directory.ends_with("/ja/cutscenes"):
+			var marker := FileAccess.open(directory.get_base_dir().path_join(".gdignore"), FileAccess.WRITE)
+			if not marker:
+				quit(1)
+				return
+			marker.close()
+		var path := directory.path_join(name + ".res")
 		if ResourceSaver.save(stream, path) != OK:
 			push_error("Cannot write " + path)
 			quit(1)

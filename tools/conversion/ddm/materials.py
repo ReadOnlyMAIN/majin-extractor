@@ -543,6 +543,13 @@ def resolve_texture_path(reference: str, model_path: Path, texture_root=None,
     if texture_root is not None:
         roots.append(Path(texture_root))
     roots.extend((model_path.parent, model_path.parent.parent))
+    # Opening maps share assets across tex_start and the castle area pack.
+    # Keep explicit roots and map-local overrides ahead of shared textures.
+    maps = model_path.parent.parent
+    match = re.fullmatch(r"map(\d)\d{2}", model_path.parent.name, re.IGNORECASE)
+    if match and maps.name.lower() == "map":
+        common = maps.parent / "texture" / "common"
+        roots.extend((common / f"area{match[1]}", common / "start", common / "all"))
 
     candidates = []
     for root in roots:

@@ -67,11 +67,14 @@ func _validate() -> void:
 			quit(1)
 			return
 		player.speed_scale = 0.0
+		var position := player.current_animation_position
+		var phase: float = modifier.phase_uv
 		var ticks: int = modifier.updates
 		await process_frame
 		await process_frame
-		if ticks != modifier.updates:
-			push_error("Motion continued while paused")
+		if player.current_animation_position != position or modifier.updates <= ticks or (
+				modifier.flow_rate != 0.0 and modifier.phase_uv == phase):
+			push_error("Expected a frozen clip with active secondary motion on " + path)
 			quit(1)
 			return
 		modifier.fast = true

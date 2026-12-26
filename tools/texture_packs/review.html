@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Map 513 · Texture study</title>
+<style>
+*{box-sizing:border-box}body{margin:2em auto;padding:0 3%;max-width:1450px;background:#111619;color:#f4efe6;font:16px/1.5 system-ui}h1{font:normal 2.2em Georgia;margin:5px 0 16px}
+small,a{color:#8edacb}small{letter-spacing:.15em}nav,section{display:flex;gap:14px;flex-wrap:wrap;align-items:center}label{flex:1;min-width:120px;color:#b8c5c6;font-size:14px}
+button,select{color:inherit;background:#20292e;border:1px solid #46565d;padding:10px;border-radius:6px;font-size:16px;cursor:pointer}select{display:block;width:100%;margin-top:5px;color:white}
+main{position:relative;overflow:hidden;touch-action:none;cursor:grab;height:min(60vh,720px);background:#262a30;margin:18px 0 4px;border-radius:6px}canvas{width:100%;height:100%}b{position:absolute;background:#0d141bec;padding:6px 12px;top:10px;left:10px;border-radius:4px;pointer-events:none}#right{left:auto;right:10px}input{width:100%;accent-color:#86d7c6;cursor:ew-resize}p{color:#b8c5c6}section{justify-content:space-between}a{margin-right:15px}
+</style>
+<small>CASTLE OPENING &nbsp; / &nbsp; MAP 513</small><h1>Texture comparison</h1>
+<nav>
+<label>Sample<select id="sample"><option value="render">Godot · Brick wall</option><option value="2">Carved trim</option><option value="29">Stone blocks</option><option value="7">Brickwork</option><option value="4">Floor</option><option value="21">Moss · Alpha</option><option value="31">Ornaments</option></select></label>
+<label>Left<select id="a"></select></label><button id="swap" aria-label="Swap sides">⇄</button><label>Right<select id="b"></select></label>
+<label>View<select id="zoom"><option value="0">Fit</option><option value="1">1:1 · 4× grid</option><option value="2">200%</option><option value="4">400%</option></select></label>
+<button id="reset">Center</button></nav>
+<main><canvas></canvas><b id="left"></b><b id="right"></b></main>
+<input type="range" min="0" max="1000" value="500" aria-label="Comparison divider">
+<section><span>Move the slider to compare. Drag the image to pan. Double-click to zoom.</span><span><a id="openA" target="_blank">Left PNG</a><a id="openB" target="_blank">Right PNG</a></span></section>
+<p id="info"></p>
+<p>Real-ESRGAN uses native 2× and 4× weights. Other neural 2× results use Lanczos reduction from 4×. All models use identical alpha masks. The 1:1 texture view maps one 4× pixel to one display pixel. Lower resolutions use nearest-neighbor enlargement at this zoom.</p>
+<a href="inventory.png">All 39 textures</a><a href="inventory.json">Material registry</a><a href="x2.png">2× sheet</a><a href="x4.png">4× sheet</a><a href="godot.png">Godot sheet</a>
+<script>
+const $=s=>document.querySelector(s), sample=$('#sample'),a=$('#a'),b=$('#b'),zoom=$('#zoom'),bar=$('input'),c=$('canvas'),ctx=c.getContext('2d')
+let x=0,y=0,images=[],generation=0
+for(const select of [a,b]){
+ select.add(new Option('Original','Original'))
+ for(const m of ['Lanczos','Real-ESRGAN','RealESRNet','SwinIR','UltraSharp','Siax'])
+ for(const n of [2,4])select.add(new Option(m+' ×'+n,'x'+n+'/'+m))
+}
+b.value='x2/Real-ESRGAN'
+function draw(){
+ if(images.length!==2)return
+ const d=devicePixelRatio, w=c.width=Math.round(c.clientWidth*d),h=c.height=Math.round(c.clientHeight*d)
+ const [iw,ih]=sample.value==='render'?[960,540]:sample.value==='31'?[4096,4096]:[2048,2048]
+ const z=+zoom.value||Math.min(w/iw,h/ih),split=w*bar.value/1000
+ ctx.imageSmoothingEnabled=!+zoom.value
+ for(let i=0;i<2;i++){
+ ctx.save();ctx.beginPath();ctx.rect(i?split:0,0,i?w-split:split,h);ctx.clip()
+ ctx.drawImage(images[i],Math.round((w-iw*z)/2+x*d),Math.round((h-ih*z)/2+y*d),iw*z,ih*z);ctx.restore()
+ }
+ ctx.fillStyle='#8de4d1';ctx.fillRect(split,0,d,h)
+}
+async function load(){
+ const seq=++generation,render=sample.value==='render'
+ const paths=[a,b].map(el=>render?'render/'+el.value.replace('/','-')+'.png':el.value==='Original'?'source/'+sample.value+'.png':el.value+'/'+sample.value+'.png')
+ const next=await Promise.all(paths.map(async path=>{const im=new Image();im.src=path;await im.decode();return im}))
+ if(seq!==generation)return
+ images=next
+ for(const [i,el] of [a,b].entries()){$(i?'#right':'#left').textContent=el.selectedOptions[0].text;$(i?'#openB':'#openA').href=paths[i]}
+ $('#info').textContent=render?'Godot 4.8 · Forward+ · Fixed inspection lighting. Only the central brick material changes. Original normal map retained.':images.map(im=>im.width+' × '+im.height).join('   /   ')+' px'
+ draw()
+}
+function center(){x=y=0;draw()}
+a.onchange=b.onchange=load;sample.onchange=()=>{center();load()};bar.oninput=draw;zoom.onchange=center
+$('#swap').onclick=()=>{[a.value,b.value]=[b.value,a.value];load()};$('#reset').onclick=center
+c.onpointerdown=e=>c.setPointerCapture(e.pointerId)
+c.onpointermove=e=>{if(c.hasPointerCapture(e.pointerId)){x+=e.movementX;y+=e.movementY;draw()}}
+c.ondblclick=()=>{zoom.selectedIndex=(zoom.selectedIndex+1)%4;center()}
+window.onresize=draw;load()
+</script></html>

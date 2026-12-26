@@ -69,7 +69,7 @@ Examples:
 - chr301 bone 220: `(-1.83360291, -2.77241540, 0.09677863)`, error 3.66e-7 rad.
 - chr301 bone 224: `(-1.18219888, -2.66327143, -0.72127485)`, error 4.17e-7 rad.
 
-Scalar modes without payload are 0=0, 2=+π/2, 3=π, 4=−π/2. Mode 1 marks an
+Scalar modes without payload are 0=0, 2=+π/2, 3=π, 4=3π/2. Mode 1 marks an
 entire implicit group and is not evaluated as a scalar. Mode 5 is constant,
 6 is linear, 7 is Hermite with per-second derivatives at the measured 30 Hz.
 Export samples at each source frame and uses glTF LINEAR/slerp between those
@@ -165,3 +165,30 @@ the preview/checker passes false, as the editor's first import stage does.
 A separate interactive scene was rendered in the user's actual Godot 4.8-dev7
 project with textured chr301 idle, combat and turn poses. This is visual evidence
 of coherent playback, not a game-reference proof for secondary helper constraints.
+
+## PS3 scalar lookup and chr100 brow displacement
+
+In the examined PS3 ELF the unpacker writes three-bit descriptor codes to
+20-byte records at 0x71a16c–0x71a17c. At 0x71a21c it loads the pointer at
+TOC 0xe98ec8 minus 7436. At 0x71a250–0x71a284 it handles codes below 5
+by indexing that table (0xe1ac20) with four times the code and storing the
+resulting pointer at record offset 12. Dereferencing the pointers gives
+0x00000000, 0x7e967699 (sentinel), 0x3fc90fdb, 0x40490fdb and 0x4096cbe4.
+The last float is positive 4.712389. The previous negative quarter turn
+preserved rotation matrices but shifted translations by 2π source units.
+
+In chr100, 84 physical blocks encode bone 125 local Z with mode 4.
+This includes slots 112–115 and 285 (six c100_0060 names including the
+two react_head aliases). In tar_idle the old Z was −15.71 mm, the decoded
+Z is +47.12 mm and the opposite bone 155 has a literal −49.18 mm.
+The two tired clips do not use mode 4 here. The left hand target (15)
+uses mode 4 in slots 83, 85 and 273, outside this named group. This
+correction alone cannot explain a c100_0060 arm discrepancy.
+
+Separately, all eleven gameplay/cinematic body pairs have a lid ID collision.
+In metres, gameplay 127/161 rest at Y 1.49676. Cinematic 127/157 rest at
+1.4946 and 131/161 at 1.47636. The chr101 upper lid skin weights pair
+127/157 (25 vertices each), while 131/161 influence the lower lids (34 each).
+The viewer transfers upper lid motion to 157 and leaves both cinematic lower
+lids at local rest. This correspondence is derived from the meshes and bind
+poses. It has not been traced to an original runtime retargeting routine.

@@ -212,6 +212,20 @@ class MapGeometryTests(unittest.TestCase):
             found = ddm.resolve_texture_path('shared_c', model, root)
             self.assertEqual(found, canonical)
 
+    def test_opening_map_texture_sources(self):
+        with tempfile.TemporaryDirectory() as root:
+            kb = Path(root) / 'KB'
+            model = kb / 'map/map513/map513'
+            model.parent.mkdir(parents=True)
+            for pack, name in [('start', 'si_map512yuka01_c'), ('area5', 'hgkbst1floor001_c')]:
+                shared = kb / 'texture/common' / pack / name
+                shared.parent.mkdir(parents=True)
+                shared.write_bytes(b'\x00xet')
+                self.assertEqual(ddm.resolve_texture_path(name, model), shared)
+                local = model.parent / name
+                local.write_bytes(b'\x00xet')
+                self.assertEqual(ddm.resolve_texture_path(name, model), local)
+
     def test_phong_shininess_matches_ggx_half_power_width(self):
         estimate = ddm.phong_to_pbr_estimate({
             'shininess': 32.0,

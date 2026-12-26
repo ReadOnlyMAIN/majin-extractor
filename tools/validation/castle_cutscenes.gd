@@ -54,6 +54,24 @@ func _run() -> void:
 		await process_frame
 		assert(solver.simulation_steps > steps)
 		print("Physics groups ", solver.groups.size(), ", obstacles ", solver.obstacles.size())
+		# Repeated audio samples must hold both simulations at the same pose.
+		director.set_process(false)
+		await process_frame
+		steps = solver.simulation_steps
+		var wave = director.get_node_or_null("Actor1/Skeleton3D/ModTentacle")
+		var ticks: int = wave.updates if wave else 0
+		for repeat in 4:
+			director._present(director.elapsed)
+			await process_frame
+		assert(solver.simulation_steps == steps)
+		if wave:
+			assert(wave.updates == ticks)
+		director._present(director.elapsed + 0.1)
+		await process_frame
+		assert(solver.simulation_steps > steps)
+		if wave:
+			assert(wave.updates == ticks + 3)
+		director.set_process(true)
 		var shots := player.get_animation_list()
 		assert(shots.size() == [11, 8, 33][index])
 		# A stalled render frame must catch up to the mix without accumulating cut delays.

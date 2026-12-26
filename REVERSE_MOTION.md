@@ -69,7 +69,7 @@ Chaque bloc commence par deux u16 BE : nombre de descripteurs, nombre
 échantillons. Huit codes 3-bit occupent un mot 24-bit BE, lus du triplet de
 poids faible vers le poids fort. Le padding de descripteurs est nul.
 
-- Modes scalaires 0/2/3/4 : zéro, +π/2, π, −π/2, sans payload.
+- Modes scalaires 0/2/3/4 : zéro, +π/2, π, 3π/2, sans payload.
 - Mode 5 : constante f32.
 - Mode 6 : clés f32, interpolation linéaire.
 - Mode 7 : paires valeur/tangente f32 ; Hermite, tangente par seconde.

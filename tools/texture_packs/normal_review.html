@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Map 513 · Normal map study</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:24px 3%;max-width:1600px;background:#101517;color:#edf2f2;font:15px/1.45 system-ui,sans-serif}
+h1{font:normal clamp(26px,3vw,40px) Georgia;margin:4px 0 15px}small,.kicker{color:#8edaca;letter-spacing:.16em;font-size:12px}
+header,nav,.tools,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}
+button,select{background:#20292e;color:#eef6f4;border:1px solid #435157;border-radius:7px;padding:10px;font:inherit;cursor:pointer}
+button:hover,select:hover{border-color:#85dccc}label{color:#b4c3c6;font-size:14px}nav label{flex:1;min-width:145px}nav label:first-child{flex:1.55;min-width:245px}select{display:block;width:100%;margin-top:5px}
+nav button{align-self:flex-end}button.active{background:#98e1cd;color:#102729;border-color:#98e1cd}button:disabled,input:disabled{opacity:.42}
+.tools{margin:15px 0 12px}.tools>div{display:flex;gap:6px;flex-wrap:wrap}
+section{min-width:0}main{display:grid;grid-template-columns:minmax(0,1fr) 276px;gap:18px}
+#view{position:relative;overflow:hidden;border-radius:8px;cursor:grab;height:clamp(390px,58vh,860px);touch-action:none;background:#070a0c;user-select:none}
+canvas{display:block;width:100%;height:100%}#view b,#status{position:absolute;background:#11171bee;padding:7px 12px;top:12px;left:12px;font-size:13px;border-radius:5px;pointer-events:none}
+#view #right{right:12px;left:auto}#view #status{top:48%;left:50%;transform:translate(-50%,-50%)}
+#split{position:absolute;inset:0 auto 0 50%;width:2px;background:#99f5dd;cursor:ew-resize}
+#split:before{content:'‹ ›';position:absolute;top:50%;left:1px;transform:translate(-50%,-50%);border-radius:50%;width:38px;line-height:38px;text-align:center;background:#a5ebd9;color:#102729;font-weight:bold;font-size:18px}
+#split:after{content:'';position:absolute;inset:0 -10px}
+input{width:100%;accent-color:#91decc;cursor:pointer;margin:8px 0}output{color:#a7ead9;font-variant-numeric:tabular-nums}
+aside{background:#192125;padding:16px;border:1px solid #2e393c;border-radius:9px}
+aside label{display:flex;justify-content:space-between;margin-top:8px}aside button{padding:5px 9px;font-size:13px}
+#dial{display:block;width:112px;height:112px;border-radius:50%;margin:12px auto;position:relative;touch-action:none;cursor:crosshair;background:radial-gradient(circle,#475859,#253539 69%,#4c6464 70%);border:1px solid #63797a}
+#dial:before,#dial:after{content:'';position:absolute;background:#8db6b644;left:50%;top:0;width:1px;height:100%}#dial:after{transform:rotate(90deg)}
+#sun{position:absolute;width:15px;height:15px;border-radius:50%;background:#ffe5a8;box-shadow:0 0 13px #ffe4a8;transform:translate(-50%,-50%);z-index:2}
+hr{border:none;border-top:1px solid #394347;margin:15px 0}p{color:#acbabc;margin:6px 0;font-size:14px}#delta{font-size:25px;letter-spacing:-.03em}#details{color:#c6d6d6}
+a{color:#98e1cd}footer{margin-top:18px;max-width:1100px}#zoom{font-variant-numeric:tabular-nums;align-self:center;min-width:52px;text-align:center}
+@media(max-width:850px){main{grid-template-columns:1fr}#view{height:51vh}#dial{float:left;margin:18px 22px 10px 0}aside input{width:calc(100% - 145px)}aside hr{clear:both}#view b{font-size:11px;padding:5px}}
+#stats{margin-top:16px;padding:14px;background:#192125;border-radius:8px}table{width:100%;margin:8px 0;font:14px system-ui;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:5px;border-bottom:1px solid #354147}th:first-child,td:first-child{text-align:left}th{color:#99b8b8;font-weight:400}#stats{overflow-x:auto}#color{max-width:100%}#binding{min-width:175px}
+</style>
+<header><div><small>CASTLE OPENING &nbsp; / &nbsp; MAP 513</small><h1>Normal map comparison</h1></div><button id="reset">Reset view</button></header>
+<nav>
+<label>Surface<select id="sample"></select></label>
+<label id="binding">Albedo HD<select id="color"></select></label>
+<label>Left · A<select id="a"></select></label><button id="swap" title="Swap inputs" aria-label="Swap inputs">⇄</button>
+<label>Right · B<select id="b"></select></label>
+</nav>
+<div class="tools"><div id="modes"><button data-mode="relief" class="active">Lit relief</button><button data-mode="material" id="material">Albedo + relief</button><button data-mode="rgb">Normal RGB</button><button data-mode="diff">Angular difference</button></div>
+<div><button id="fit">Fit</button><button id="minus" aria-label="Zoom out">−</button><output id="zoom">1×</output><button id="plus" aria-label="Zoom in">+</button><button id="native">1:1 B</button></div></div>
+<main><section>
+<div id="view"><canvas></canvas><b id="left"></b><b id="right"></b><div id="split"></div><span id="status">Decoding…</span></div>
+<input type="range" min="0" max="1000" value="500" id="wipe" aria-label="Divider">
+<p id="help">Drag the divider to compare, drag the surface to pan, scroll to zoom.</p>
+<p id="details"></p>
+<div id="stats"><div class="kicker">SOURCE DETAIL · XY GRADIENTS</div>
+<table><thead><tr><th>Variant</th><th>Alignment</th><th>Contrast</th><th>XY amplitude</th></tr></thead><tbody id="scores"></tbody></table>
+<p>Compared with the original GLB at its native size. 100% alignment means the same gradient directions. Contrast above 100% can include sharpening or noise.</p></div>
+</section>
+<aside>
+<div class="row"><span class="kicker">LIGHT</span><button id="grazing">Grazing 8°</button><button id="orbit">Rotate</button></div>
+<div id="dial" title="Drag to move the light"><div id="sun"></div></div>
+<label>Direction <output id="azVal"></output></label><input id="az" aria-label="Light direction" type="range" min="0" max="360" value="138">
+<label>Elevation <output id="elVal"></output></label><input id="el" aria-label="Light elevation" type="range" min="4" max="90" value="24">
+<label>Brightness <output id="powerVal"></output></label><input id="power" aria-label="Light brightness" type="range" min="0" max="200" value="105">
+<label>Specular <output id="specVal"></output></label><input id="spec" aria-label="Specular highlight" type="range" min="0" max="200" value="28">
+<label>Gloss <output id="glossVal"></output></label><input id="gloss" aria-label="Gloss exponent" type="range" min="4" max="180" value="40">
+<hr>
+<div class="row"><span class="kicker">RELIEF · B</span><button id="match">Match A</button><button id="unity">Reset</button></div>
+<label>Normal strength <output id="gainVal"></output></label><input id="gain" aria-label="Right normal strength" type="range" min="0" max="200" value="100">
+<hr>
+<div class="kicker">XY AMPLITUDE · B VS A</div><output id="delta"></output><p id="rms"></p><p>Full texture, before strength adjustment.</p>
+</aside></main>
+<footer>
+<p><strong>BC1 / RG0</strong> · ESRGAN predictions from the original red and green channels, blue set to zero. ×2 uses Lanczos reduction from ×4. Corrected BC1 matches the XY amplitude of Godot PC (GLB for unused maps) before clipping. Hybrid adds 35% of the high-frequency PBRnxt normal residual from the selected albedo to corrected BC1 ×4 before reduction. All trials reconstruct blue and omit independent alpha for display.</p>
+<p><strong>Lighting</strong> · Both halves use the same planar light simulation and the same HD albedo in material mode. The light dial sets direction and elevation. Strength scales XY on B in lit modes only. Match A estimates the gain from the RMS ratio before clipping. No shadows, mipmaps, transparency or scene effects. “1:1 B” maps each B texel to one display pixel.</p>
+<p><strong>Measurements</strong> · Alignment is the cosine similarity of all horizontal and vertical XY differences after area averaging to the GLB grid. Contrast is their RMS ratio to GLB. Neither measures the accuracy of newly generated detail. Amplitude is the RMS length of signed XY sampled at matching UVs on a 4× grid. <a href="metrics.json">Measurements</a></p></footer>
+<script src="normals.js"></script>
+<script>
+const $=id=>document.getElementById(id), canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d',{alpha:false})
+const names={source:'Source GLB',godot:'Godot PC',x2:'Pack ×2',x4:'Pack ×4',test2:'Bilinear RG ×2',test4:'Bilinear RG ×4',
+ bc2:'BC1 ×2',bc4:'BC1 ×4',rg2:'RG0 ×2',rg4:'RG0 ×4',fixed2:'BC1 corrected ×2',fixed4:'BC1 corrected ×4',hybrid2:'Hybrid PBRnxt ×2',hybrid4:'Hybrid PBRnxt ×4'}
+const color=$('color')
+const version=k=>current().versions[k.startsWith('hybrid')?'hybrid'+color.value+k.slice(-1):k]
+const labels={1:'Castle atlas',3:'Carved trim',5:'Floor tiles',8:'Brickwork',10:'Rubble',13:'Floor 002',14:'Castle floor',16:'Cliff',18:'Paving',20:'Pillar',23:'Castle wall',25:'Props',26:'Water 01',27:'Water 02',30:'Stone blocks',32:'Ornaments',34:'Masonry',36:'Stairs',38:'Tall stone'}
+const sample=$('sample'),a=$('a'),b=$('b'),view=$('view'),wipe=$('wipe')
+for(const m of maps)sample.add(new Option(labels[m.index]+(m.materials.length?'':' · unused'),m.index))
+sample.value='10'
+let mode='relief',zoom=2,panX=0,panY=0,pics=[],ticket=0,queued=false,spin=false,drag=null,spinId
+const current=()=>maps.find(m=>m.index===+sample.value)
+const clamp=(v,l,h)=>Math.max(l,Math.min(h,v))
+const pending=new Map(),cache=new Map()
+function receive(id,url){
+ const img=new Image()
+ img.onload=()=>{
+  try{
+  const tmp=document.createElement('canvas');tmp.width=img.width;tmp.height=img.height
+  const g=tmp.getContext('2d',{willReadFrequently:true});g.drawImage(img,0,0)
+  const data=g.getImageData(0,0,img.width,img.height).data
+  tmp.width=tmp.height=0
+  pending.get(id).resolve({w:img.width,h:img.height,data});pending.delete(id)
+  }catch{fail(id)}
+ }
+ img.onerror=()=>fail(id);img.src=url
+}
+function fail(id){pending.get(id)?.reject(new Error(id));pending.delete(id);cache.delete(id)}
+function read(id){
+ if(!cache.has(id)){
+  const promise=new Promise((resolve,reject)=>{
+   pending.set(id,{resolve,reject})
+   const script=document.createElement('script')
+   script.src='data/'+id+'.js';script.onerror=()=>fail(id);script.onload=()=>script.remove()
+   document.head.append(script)
+  })
+  cache.set(id,promise)
+ }
+ return cache.get(id)
+}
+function options(){
+ const m=current()
+ color.replaceChildren()
+ for(const [key,c] of Object.entries(m.colors))color.add(new Option(c.name,key))
+ color.disabled=color.length<2
+ $('material').disabled=!color.length
+ if(!color.length){
+  color.add(new Option('No albedo',''))
+  if(mode==='material')setMode('relief',false)
+ }
+ for(const s of [a,b]){
+  const old=s.value;s.replaceChildren()
+  for(const key of Object.keys(names)){
+   const v=version(key)
+   if(v)s.add(new Option(names[key]+' · '+v.width+' × '+v.height,key))
+  }
+  s.value=version(old)?old:(s===a?(m.versions.godot?'godot':'source'):'rg4')
+ }
+ panX=panY=0;load()
+}
+async function load(){
+ const seq=++ticket,m=current(),l=version(a.value),r=version(b.value)
+ const ids=[l.id,r.id]
+ if(mode==='material')ids.push(m.colors[color.value].id)
+ pics=[]
+ $('status').hidden=false;$('status').textContent='Decoding…'
+ for(const id of cache.keys())if(!ids.includes(id)&&!pending.has(id))cache.delete(id)
+ try{
+  const loaded=await Promise.all(ids.map(read))
+  if(seq!==ticket)return
+  for(const id of cache.keys())if(!ids.includes(id)&&!pending.has(id))cache.delete(id)
+  pics=loaded;$('status').hidden=true
+  $('left').textContent='A   '+names[a.value];$('right').textContent='B   '+names[b.value]
+  $('details').textContent=m.name+'   ·   '+(m.materials.join(' / ')||'No material binding')+(m.index===1?'   ·   Pack cap 4096 px / AI trials up to 8192 px':'')
+  const scores=$('scores')
+  scores.replaceChildren()
+  for(const [label,v] of [['A · '+names[a.value],l],['B · '+names[b.value],r]]){
+   const tr=scores.insertRow()
+   for(const text of [label,(100*v.agreement).toFixed(1)+'%',(100*v.contrast).toFixed(1)+'%',v.rms.toFixed(4)])tr.insertCell().textContent=text
+  }
+  if(color.value)$('details').textContent+=' · '+m.colors[color.value].material+' / '+m.colors[color.value].name
+  const diff=100*(r.rms/l.rms-1)
+  $('delta').textContent=(diff>0?'+':'')+diff.toFixed(1)+'%'
+  $('rms').textContent='A  '+l.rms.toFixed(4)+'     /     B  '+r.rms.toFixed(4)
+  schedule()
+ }catch(err){if(seq===ticket)$('status').textContent='Unable to decode '+err.message}
+}
+function schedule(){if(!queued){queued=true;requestAnimationFrame(draw)}}
+const rad=Math.PI/180
+function controls(){
+ const angle=+$('az').value*rad,r=(90-$('el').value)/90*47
+ $('sun').style.left=50+r*Math.cos(angle)+'%';$('sun').style.top=50-r*Math.sin(angle)+'%'
+ for(const id of ['az','el','gain','power','spec','gloss'])$(id+'Val').value=id==='gloss'?$(id).value:id==='el'||id==='az'?$(id).value+'°':(+$(id).value/100).toFixed(2)+'×'
+ $('zoom').value=zoom.toFixed(2)+'×'
+ $('split').style.left=wipe.value/10+'%'
+}
+function draw(){
+ queued=false;controls();if(pics.length<2)return
+ const d=devicePixelRatio, w=Math.round(view.clientWidth*d),h=Math.round(view.clientHeight*d)
+ if(!w||!h)return
+ if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+ const out=ctx.createImageData(w,h)
+ rasterize(out.data,pics,w,h,d,zoom,panX,panY,+wipe.value,+$('az').value,+$('el').value,+$('power').value/100,+$('gain').value/100,mode,+$('spec').value/100,+$('gloss').value)
+ ctx.putImageData(out,0,0)
+}
+function rasterize(pixels,pics,w,h,d,zoom,panX,panY,wipeValue,azimuth,elevation,power,gain,mode,spec=0,gloss=40){
+ const width=Math.min(w,h*pics[0].w/pics[0].h)*zoom,height=width*pics[0].h/pics[0].w
+ panX=clamp(panX,-width/d*.49,width/d*.49);panY=clamp(panY,-height/d*.49,height/d*.49)
+ const x0=(w-width)/2+panX*d,y0=(h-height)/2+panY*d
+ const split=Math.round(w*wipeValue/1000)
+ const az=azimuth*rad,el=elevation*rad
+ const light=[Math.cos(az)*Math.cos(el),Math.sin(az)*Math.cos(el),Math.sin(el)]
+ const halfLength=Math.sqrt(2+2*light[2])
+ const hx=light[0]/halfLength,hy=light[1]/halfLength,hz=(light[2]+1)/halfLength
+ const albedo=mode==='material'?pics[2]:null
+ const xmin=Math.max(0,Math.ceil(x0-.5)),xmax=Math.min(w,Math.ceil(x0+width-.5))
+ const ymin=Math.max(0,Math.ceil(y0-.5)),ymax=Math.min(h,Math.ceil(y0+height-.5))
+ const row=new Float32Array(w*3)
+ for(let y=ymin;y<ymax;y++)for(let side=0;side<2;side++){
+  const p=pics[side],data=p.data,strength=side?gain:1
+  const v=clamp((y+.5-y0)*p.h/height-.5,0,p.h-1),iy=Math.floor(v),fy=v-iy
+  const y1=iy*p.w,y2=Math.min(iy+1,p.h-1)*p.w
+  const begin=side&&mode!=='diff'?Math.max(split,xmin):xmin,end=!side&&mode!=='diff'?Math.min(split,xmax):xmax
+  for(let x=begin;x<end;x++){
+   const u=clamp((x+.5-x0)*p.w/width-.5,0,p.w-1),ix=Math.floor(u),fx=u-ix
+   const i=(y1+ix)*4,j=(y2+ix)*4,k=ix<p.w-1?4:0,t=(y*w+x)*4
+   const c1=(1-fy)*(1-fx),c2=(1-fy)*fx,c3=fy*(1-fx),c4=fy*fx
+   const red=data[i]*c1+data[i+k]*c2+data[j]*c3+data[j+k]*c4
+   const green=data[i+1]*c1+data[i+k+1]*c2+data[j+1]*c3+data[j+k+1]*c4
+   if(mode==='rgb'){
+    pixels[t]=red;pixels[t+1]=green;pixels[t+2]=data[i+2]*c1+data[i+k+2]*c2+data[j+2]*c3+data[j+k+2]*c4
+   }else{
+    let nx=red/127.5-1,ny=green/127.5-1,nz=Math.sqrt(Math.max(0,1-nx*nx-ny*ny))
+    if(mode==='relief'||mode==='material'){nx*=strength;ny*=strength;nz=Math.sqrt(Math.max(0,1-nx*nx-ny*ny))}
+    const len=Math.sqrt(nx*nx+ny*ny+nz*nz)||1
+    nx/=len;ny/=len;nz/=len
+    if(mode==='diff'){
+     if(!side){row[3*x]=nx;row[3*x+1]=ny;row[3*x+2]=nz;continue}
+     const error=Math.acos(clamp(row[3*x]*nx+row[3*x+1]*ny+row[3*x+2]*nz,-1,1))/rad
+     const f=Math.min(1,error/15)
+     pixels[t]=12+243*f;pixels[t+1]=20+168*f*f;pixels[t+2]=28+31*f
+    }else{
+     const ndl=Math.max(0,nx*light[0]+ny*light[1]+nz*light[2])
+     const diffuse=.035+power*.78*ndl
+     const shine=spec?power*spec*ndl*Math.pow(Math.max(0,nx*hx+ny*hy+nz*hz),gloss):0
+     if(albedo){
+      const ax=clamp((x+.5-x0)*albedo.w/width-.5,0,albedo.w-1)
+      const ay=clamp((y+.5-y0)*albedo.h/height-.5,0,albedo.h-1)
+      const px=Math.floor(ax),py=Math.floor(ay),tx=ax-px,ty=ay-py
+      const top=(py*albedo.w+px)*4,bot=top+(py<albedo.h-1?4*albedo.w:0),step=px<albedo.w-1?4:0
+      const c=albedo.data
+      for(let q=0;q<3;q++){
+       const value=(c[top+q]*(1-tx)+c[top+step+q]*tx)*(1-ty)+(c[bot+q]*(1-tx)+c[bot+step+q]*tx)*ty
+       pixels[t+q]=Math.sqrt(value*value*diffuse+65025*shine)
+      }
+     }else{
+      pixels[t]=pixels[t+1]=pixels[t+2]=255*Math.sqrt(diffuse+shine)
+     }
+    }
+   }
+   pixels[t+3]=255
+  }
+ }
+}
+function setMode(m,reload=true){
+ const changed=(mode==="material")!==(m==="material"), lit=m==="material"||m==="relief"
+ mode=m
+ for(const btn of document.querySelectorAll('[data-mode]'))btn.classList.toggle('active',btn.dataset.mode===m)
+ for(const id of ['az','el','gain','power','orbit','unity','match','spec','gloss','grazing'])$(id).disabled=!lit
+ if(!lit)rotate(false)
+ $('dial').style.opacity=lit?'1':'.35'
+ if(changed&&reload)load()
+ $('split').hidden=m==='diff';wipe.disabled=m==='diff'
+ $('help').textContent=m==='diff'?'Angular difference · Dark = 0°, amber = 15° or more. Raw directions before strength adjustment.':'Drag the divider to compare, drag the surface to pan, scroll to zoom.'
+ schedule()
+}
+function rotate(on){
+ spin=on;clearInterval(spinId);$('orbit').textContent=spin?'Pause':'Rotate'
+ if(on)spinId=setInterval(()=>{$('az').value=(+$('az').value+2)%360;schedule()},65)
+}
+function magnify(z,x=0,y=0){
+ const old=zoom;zoom=clamp(z,.5,64)
+ panX=x+(panX-x)*zoom/old;panY=y+(panY-y)*zoom/old;schedule()
+}
+function move(e){
+ const r=view.getBoundingClientRect()
+ if(drag==='split')wipe.value=clamp((e.clientX-r.left)/r.width*1000,0,1000)
+ else if(drag){panX=drag.x+e.clientX;panY=drag.y+e.clientY}
+ schedule()
+}
+view.onpointerdown=e=>{
+ view.setPointerCapture(e.pointerId)
+ drag=e.target===$('split')?'split':{x:panX-e.clientX,y:panY-e.clientY}
+ move(e)
+}
+view.onpointermove=e=>{if(drag)move(e)}
+view.onlostpointercapture=()=>drag=null
+view.onwheel=e=>{
+ e.preventDefault();const r=view.getBoundingClientRect()
+ magnify(zoom*Math.exp(-e.deltaY*.0015),e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2)
+}
+function aim(e){
+ if(mode!=='relief'&&mode!=='material')return
+ const r=$('dial').getBoundingClientRect(),dx=e.clientX-r.left-r.width/2,dy=r.top+r.height/2-e.clientY
+ $('az').value=(Math.atan2(dy,dx)/rad+360)%360
+ $('el').value=90-90*Math.hypot(dx,dy)/(.47*r.width);schedule()
+}
+$('dial').onpointerdown=e=>{rotate(false);$('dial').setPointerCapture(e.pointerId);aim(e)}
+$('dial').onpointermove=e=>{if($('dial').hasPointerCapture(e.pointerId))aim(e)}
+$('orbit').onclick=()=>rotate(!spin)
+$('fit').onclick=()=>{panX=panY=0;magnify(1)}
+$('native').onclick=()=>{if(pics.length)magnify(Math.max(pics[1].w/view.clientWidth,pics[1].h/view.clientHeight)/devicePixelRatio)}
+$('plus').onclick=()=>magnify(zoom*1.5)
+$('minus').onclick=()=>magnify(zoom/1.5)
+$('match').onclick=()=>{
+ $('gain').value=Math.round(100*version(a.value).rms/version(b.value).rms)
+ schedule()
+}
+$('unity').onclick=()=>{$('gain').value=100;schedule()}
+$('reset').onclick=()=>{
+ rotate(false);panX=panY=0;zoom=2
+ for(const s of document.querySelectorAll('input'))s.value=s.defaultValue
+ setMode('relief')
+}
+for(const btn of document.querySelectorAll('[data-mode]'))btn.onclick=()=>setMode(btn.dataset.mode)
+for(const input of document.querySelectorAll('input'))input.oninput=()=>{if(input===$('az'))rotate(false);schedule()}
+$('grazing').onclick=()=>{$('el').value=8;schedule()}
+color.onchange=a.onchange=b.onchange=()=>{$('gain').value=100;load()}
+sample.onchange=()=>{$('gain').value=100;options()}
+$('swap').onclick=()=>{const old=a.value;a.value=b.value;b.value=old;b.onchange()}
+window.onresize=schedule
+document.addEventListener('visibilitychange',()=>{if(document.hidden)rotate(false)})
+options();controls()
+</script></html>

@@ -18,11 +18,11 @@ var helpers: Array[Dictionary] = []
 var player: AnimationPlayer
 var clip := ""
 var root_bone := -1
+var opposite_shoulder := -1
 var remainder := 0.0
 var speed_factor := 0.0
 var updates := 0
 var phase_uv := 0.0
-var last_time := 0.0
 
 
 class Chain:
@@ -94,21 +94,24 @@ func set_tar_phase(value: float) -> void:
 		mesh.set_instance_shader_parameter(&"tar_uv_offset", Vector4(0, 0, uv.x, uv.y))
 
 
-func reset_motion(time := 0.0) -> void:
-	var random := RandomNumberGenerator.new()
-	random.seed = phase_seed
-	last_time = time
-	set_tar_phase(time * flow_rate)
-	speed_factor = parameters.speed_factors[int(fast)]
-	updates = 0
-	remainder = fposmod(time * frame_rate, 1.0)
-	var ticks := floorf(time * frame_rate) * speed_factor
+func reset_pose_history() -> void:
+	# A pose jump invalidates interpolated positions, but not the wave clock.
 	for chain in chains:
 		chain.displaced.clear()
+		chain.lengths.clear()
+
+
+func reset_motion() -> void:
+	var random := RandomNumberGenerator.new()
+	random.seed = phase_seed
+	set_tar_phase(0.0)
+	speed_factor = parameters.speed_factors[int(fast)]
+	updates = 0
+	remainder = 0.0
+	reset_pose_history()
+	for chain in chains:
 		chain.phase = random.randi() % int(parameters.phase_modulus_deg) if parameters.randomize_phases else 0
 		chain.roll = random.randi() % int(parameters.phase_modulus_deg) if parameters.randomize_phases else 0
-		chain.phase += ticks * chain.data.phase_rate_deg
-		chain.roll += ticks * chain.data.twist_rate_deg
 
 
 func _apply_helpers(rig: Skeleton3D, blocked: Array) -> void:
@@ -137,20 +140,16 @@ func _process_modification_with_delta(delta: float) -> void:
 		set_tar_phase(phase_uv + delta * flow_rate)
 	if not player or not clips.has(player.assigned_animation):
 		return
-	var time := player.current_animation_position
-	var elapsed := delta * absf(player.get_playing_speed())
-	if clip != player.assigned_animation or absf(time - last_time) > elapsed + 0.5 / frame_rate:
+	if clip != player.assigned_animation:
 		clip = player.assigned_animation
-		reset_motion(time)
-		elapsed = 0.0
-	last_time = time
+		reset_pose_history()
 	var rig := get_skeleton()
 	var blocked: Array = clips[clip]
 	if controls_enabled:
 		_apply_helpers(rig, blocked)
 	if not enabled:
 		return
-	remainder += elapsed * frame_rate
+	remainder += delta * frame_rate
 	var steps := int(remainder)
 	remainder -= steps
 	var advances := PackedFloat32Array()
@@ -174,10 +173,11 @@ func _update_chain(rig: Skeleton3D, chain: Chain, advances: PackedFloat32Array) 
 		targets.append(pose.origin)
 	if piece.virtual_tip:
 		targets.append(targets[-1] + poses[-1].basis.x.normalized() * targets[-1].distance_to(targets[-2]))
-	if chain.displaced.is_empty():
+	var initialize := chain.displaced.is_empty()
+	if initialize:
 		chain.displaced = targets.duplicate()
 		chain.lengths.resize(targets.size())
-	if updates < parameters.length_refresh_updates:
+	if initialize or updates < parameters.length_refresh_updates:
 		for i in range(1, targets.size()):
 			chain.lengths[i] = targets[i].distance_to(targets[i - 1])
 	for advance in advances:
@@ -201,13 +201,26 @@ func _update_chain(rig: Skeleton3D, chain: Chain, advances: PackedFloat32Array) 
 			chain.displaced[i] += wave
 		chain.phase = fposmod(chain.phase + advance * piece.phase_rate_deg, 360.0)
 		chain.roll = fposmod(chain.roll + advance * piece.twist_rate_deg, 360.0)
+	var points := chain.displaced
+	if opposite_shoulder >= 0 and piece.virtual_tip:
+		# Keep the main arm outside the torso in castle shots. Rotate only the
+		# rendered points so the wave retains its history and segment lengths.
+		var shoulder := rig.get_bone_parent(chain.bones[0])
+		var side := (rig.get_bone_global_pose(shoulder).origin - rig.get_bone_global_pose(opposite_shoulder).origin).normalized()
+		var direction := (points[poses.size() - 1] - points[0]).normalized()
+		var tangent := direction.slide(side)
+		if direction.dot(side) < 0.0 and not tangent.is_zero_approx():
+			var swing := Quaternion(direction, tangent.normalized())
+			points = points.duplicate()
+			for i in range(1, points.size()):
+				points[i] = points[0] + swing * (points[i] - points[0])
 	for i in poses.size():
 		var pose := poses[i]
-		pose.origin = chain.displaced[i]
+		pose.origin = points[i]
 		if i + 1 == targets.size():
 			pose.basis = poses[i - 1].basis
 		else:
-			var axis := chain.displaced[i + 1] - pose.origin
+			var axis := points[i + 1] - pose.origin
 			if not axis.is_zero_approx():
 				pose.basis = Basis(Quaternion(pose.basis.x.normalized(), axis.normalized())) * pose.basis
 		poses[i] = pose

@@ -210,7 +210,7 @@ def add_legacy_specular_extension(doc, item, phong, estimate=None):
 
 def write_glb(path, vertices, mesh_parts, materials, object_name, scale,
               mode='connected', image_data=None, roughness=None,
-              excluded_materials=None, preserve_source_origin=False):
+              excluded_materials=None, preserve_source_origin=False, map_pbr=False):
     """Write nodes with local origins, material primitives, and embedded PNGs.
 
     Exact identical local meshes share a mesh index, including materials and
@@ -264,6 +264,7 @@ def write_glb(path, vertices, mesh_parts, materials, object_name, scale,
         return texture_cache[output]
 
     material_indices = {}
+    textured_map_materials = set()
     for material in materials:
         phong = material.get('phong') or {}
         diffuse = [min(1.0, max(0.0, x)) for x in phong.get('diffuse', [1, 1, 1])]
@@ -293,6 +294,11 @@ def write_glb(path, vertices, mesh_parts, materials, object_name, scale,
             info = {'index': texture_index(output)}
             if role == 'diffuse':
                 pbr['baseColorTexture'] = info
+                if map_pbr:
+                    # The repeated map shader template (often 1,1,0) is not
+                    # an albedo tint. Keep it available in legacy_phong.
+                    pbr['baseColorFactor'] = [1.0] * 4
+                    textured_map_materials.add(material['index'])
                 content = (texture.get('conversion') or {}).get('content', {})
                 if content.get('alpha_min', 255) < 255:
                     item['alphaMode'] = 'MASK'
@@ -362,9 +368,11 @@ def write_glb(path, vertices, mesh_parts, materials, object_name, scale,
         if key not in mesh_cache:
             primitives = []
             for material, count, index_count, streams, index_bytes, bounds in packed:
+                # Preserve map blend weights without multiplying glTF albedo/alpha.
+                color_label = '_DDM_COLOR' if material in textured_map_materials else 'COLOR_0'
                 attrs = {label: accessor(stream, count, kind, bounds=bounds if label == 'POSITION' else None)
                          for label, stream, kind in zip(
-                             ('POSITION', 'NORMAL', 'TEXCOORD_0', 'COLOR_0', 'TANGENT'), streams,
+                             ('POSITION', 'NORMAL', 'TEXCOORD_0', color_label, 'TANGENT'), streams,
                              ('VEC3', 'VEC3', 'VEC2', 'VEC4', 'VEC4'))}
                 primitives.append({'attributes': attrs,
                                    'indices': accessor(index_bytes, index_count, 'SCALAR', 5125),
