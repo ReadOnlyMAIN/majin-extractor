@@ -52,9 +52,9 @@ The companion, interaction, power and menu requests use the controller's
 `action_requested` signal. The test map has no gameplay receivers for them.
 The stone and wind contexts share an input. Their resolution, projectiles,
 damage, enemy AI and contextual traversal require gameplay systems outside
-the controller. Jump height, sprint duration, recovery, lock distance, capsule
-height and input timing are approximations. The horizontal evasion distances
-come from the rig (about 4.24 m standing and 3.06 m low). Jump uses physics.
+the controller. Jump, sprint, recovery and movement timing come from
+[PLAYER_LOCOMOTION.md](PLAYER_LOCOMOTION.md). Capsule height is an approximation. The horizontal evasion distances
+come from the rig (about 4.24 m standing and 3.06 m low).
 
 ## Validation
 
