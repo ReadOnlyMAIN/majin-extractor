@@ -60,8 +60,8 @@ Mesh 113 hangs over every torch. Its first texture slot is 16, which is not a
 sequence texture: 0x569e7c resolves 16 to 30 to engine render targets. It is a
 camera facing heat haze that samples the screen, and channel 20 (-0.02 to
 -0.007) is presumably its strength. An earlier version drew the ember texture
-on it, which showed large sparks orbiting the flame. Mesh orientation modes 4
-and 5 (fish, drips and part of the water) are not converted.
+on it, which showed large sparks orbiting the flame. Mesh orientation mode 4
+(fish and part of the water) is not converted.
 
 ## Sprite vertices and birth values
 
@@ -90,6 +90,27 @@ is also whiter and has a wider red fringe.
 The torch flame illustrates these rules: its quad lies in the YZ plane, a
 quarter turn yaw brings it to the camera, and its sampled roll is masked out.
 
+## Meshes and particles born from particles
+
+The tar of sequences 1689 and 1690 combines streams on two crossed quads
+(mesh 881), falling drops, floor puddles and a splash emitted by each puddle.
+
+| PPU address | Behaviour |
+| --- | --- |
+| 0x57b778 to 0x57b960 | Meshes draw their random birth scale and angles from a controller at +0x12c |
+| 0x57b7c8, 0x57b808 to 0x57c834 | Byte 232 is the scale mode of meshes, byte 233 that of sprites |
+| 0x581848 to 0x583658 | Modes 1 to 5 expand the birth values with one shared draw: (a,a,a), (a,a,b), (a,b,a), (b,a,a), (a,b,c) |
+| 0x577e14, jump table 0x577e64 | Orientation 5 copies the matrix of the draw context, taken to be the emitter transform |
+| 0x55fea8 | Byte 66 lengthens the life of meshes as it does for sprites |
+| 0x563240, 0x564ecc | Byte 74 loops a mesh particle from the tick at 0x60 to the one at 0x5e, forever when byte 75 is zero. The hanging tar strands rely on it |
+| 0x560564 | Byte 65 set to 1 ties a child emission to the death of its parent. Otherwise the child stops once the parent has less life left than the child lasts |
+
+Mode 3 keeps both widths of the crossed quads equal. A child whose particles
+are all born with the parent is replayed by timing it with the parent seed and
+starting it at the parent spawn point. Other child emissions are skipped. The
+random negation of mesh rotations was not decoded and is not applied. The tar
+has not been compared with a game capture.
+
 The converter bakes five RGBAH texels per tick and a stateless MultiMesh
 shader replays them without a per-frame script.
 
@@ -105,11 +126,11 @@ The semantics above come from static reading of the code, checked against the
 reference capture. They have not been compared with a running emulator.
 
 - Inferred: 30 ticks per second, the spherical axis order, the velocity
-  alignment of byte 86, flipbooks spread over the lifetime, persistent looping
-  for type 6 meshes and the sky distance scale.
-- Not converted: particles emitted by other particles (three nodes), the
-  screen distortion meshes (water and torch heat haze), bounce and collision, dynamics
-  channels 2 to 7, type 17 logic, birth values of types 4 and 6,
+  alignment of byte 86, flipbooks spread over the lifetime and the sky distance
+  scale.
+- Not converted: particles emitted over the life or at the death of other
+  particles, the screen distortion meshes (water and torch heat haze), bounce and collision, dynamics
+  channels 2 to 7, type 17 logic, birth values of type 4,
   the velocity and emitter variants of the sprite builder, area activation and soft particles.
 - The random generator differs, so individual particles do not match.
 - Only map513 has been exercised. Skipped nodes are listed in `skipped.json`.

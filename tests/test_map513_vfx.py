@@ -50,10 +50,10 @@ class CastleTest(unittest.TestCase):
             self.assertEqual(payload["groups"][2]["effects"], [1782, 1827, 1828, 1831])
             skipped = []
             items = list(layers(payload, skipped))
-            self.assertEqual(len(items), 159)
-            self.assertEqual(sum(layer["count"] for layer in items), 794)
+            self.assertEqual(len(items), 161)
+            self.assertEqual(sum(layer["count"] for layer in items), 807)
             self.assertEqual(sorted(s["reason"] for s in skipped),
-                             ["emitted by another particle"] * 3 + ["screen distortion pass"] * 12)
+                             ["never emits"] + ["screen distortion pass"] * 12)
             for layer in items:
                 self.assertTrue((out / f'{layer["texture"]}.png').is_file())
                 self.assertEqual(len(layer["keys"]), layer["duration"] + 1)
@@ -86,6 +86,24 @@ class CastleTest(unittest.TestCase):
             drip = next(a for a in items if a["texture"] == 1380)
             self.assertEqual((drip["billboard"], drip["align"]), (3, 2))
             self.assertLess(drip["keys"][-1][11], -11.5)
+            # Tar stream on two crossed quads: mode 3 keeps both widths equal.
+            tar = {a["node"]: a for a in items if a["effect"] == 1689}
+            stream = tar[5]
+            self.assertEqual(stream["keys"][30][4], stream["keys"][30][6])
+            self.assertEqual((stream["spawn"]["scale_mode"], stream["billboard"], stream["axes"]), (3, 5, 6))
+            self.assertAlmostEqual(stream["spawn"]["scale"][0], 0.1, places=5)
+            self.assertAlmostEqual(stream["spawn"]["rotation"][1], math.tau, places=5)
+            self.assertEqual(stream["life"], 60 + 60)
+            # The hanging strands never die, the falling ones fade and are reborn.
+            self.assertEqual([tar[n]["persistent"] for n in (15, 17, 22, 35, 37)], [True] * 5)
+            self.assertFalse(stream["persistent"])
+            self.assertEqual(tar[15]["loop"], [0, 60])
+            # The puddle splash is born with its puddle, at the same point.
+            puddle, splash = tar[31], tar[33]
+            self.assertEqual(splash["parent"]["seed_node"], 31)
+            self.assertEqual((splash["period"], splash["count"]), (puddle["period"], puddle["count"]))
+            self.assertEqual((splash["texture"], splash["frames"], splash["position"]),
+                             (51, 32, puddle["position"]))
             # Changing the extracted controller changes the conversion directly.
             node = payload["effects"]["1782"]["nodes"][7]
             node["tracks"]["appearance"][12][1] = 9.5

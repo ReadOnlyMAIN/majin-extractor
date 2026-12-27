@@ -10,7 +10,7 @@ uniform int row;
 uniform int duration;
 uniform int lifetime; // duration plus the random extra lifetime
 uniform float period; // ticks between two births of the same slot
-uniform int amount;
+uniform int amount; // slots of the emitter that times the births
 uniform vec2 speed; // base and random part, per tick
 uniform vec2 radius; // base and random part
 uniform vec3 scale_axes;
@@ -24,6 +24,14 @@ uniform int align; // 0 none, otherwise follow the velocity
 uniform int axes; // rotation mask: 1 X, 2 Y, 4 Z
 uniform vec3 scale_random; // added to the scale tracks, drawn at birth
 uniform vec3 rotation_random; // added to the rotation tracks, drawn at birth
+uniform ivec3 scale_pick = ivec3(0, 1, 2); // random scale value used by each axis
+// Children born with a parent particle replay its births. Zero for other layers.
+uniform int burst;
+uniform int parent_seed;
+uniform vec2 parent_radius;
+uniform vec3 parent_scale_axes;
+uniform vec2 parent_angle_offset;
+uniform vec2 parent_angle_range;
 uniform int flip; // rotation axes that may be negated: 1 X, 2 Y, 4 Z
 uniform int uv_flip; // texture axes that may be mirrored: 1 U, 2 V
 uniform bool scale_first; // scale the corners before rotating them
@@ -88,10 +96,13 @@ vec3 to_srgb(vec3 color) {
 }
 
 void vertex() {
-	float time = TIME * 30.0 + random(uint(seed)) * period + float(INSTANCE_ID) * period / float(amount);
+	int phase_seed = burst > 0 ? parent_seed : seed;
+	int slot = burst > 0 ? INSTANCE_ID / burst : INSTANCE_ID;
+	float time = TIME * 30.0 + random(uint(phase_seed)) * period + float(slot) * period / float(amount);
 	float cycle = floor(time / period);
 	float elapsed = mod(time, period);
 	uint id = uint(seed) * 7919u + uint(INSTANCE_ID) * 131u + uint(persistent ? 0.0 : cycle) * 104729u;
+	uint parent_id = uint(parent_seed) * 7919u + uint(slot) * 131u + uint(cycle) * 104729u;
 	// A longer random lifetime plays the same tracks more slowly.
 	float life = float(duration) + floor(random(id) * float(lifetime - duration + 1));
 	float age = elapsed * float(duration) / life;
@@ -127,6 +138,12 @@ void vertex() {
 	}
 	float velocity = speed.x + random(id + 6u) * speed.y;
 	vec3 local = origin + direction * velocity * scale_travel.w;
+	if (burst > 0) {
+		vec2 parent_spread = vec2(random(parent_id + 1u), random(parent_id + 2u)) - 0.5;
+		vec2 parent_angle = parent_angle_offset + parent_spread * parent_angle_range;
+		local += spherical(parent_angle.x, parent_angle.y)
+				* (parent_radius.x + random(parent_id + 3u) * parent_radius.y) * parent_scale_axes;
+	}
 
 	mat3 emitter_basis = mat3(MODEL_MATRIX);
 	vec3 world = (MODEL_MATRIX * vec4(local, 1.0)).xyz;
@@ -140,13 +157,18 @@ void vertex() {
 	vec3 motion = emitter_basis * direction * velocity * (scale_travel.w - before.w);
 	motion.y += angle_fall.w - fallen.w;
 
+	vec3 grown = vec3(random(id + 8u), random(id + 9u), random(id + 10u)) * scale_random;
+	vec3 size = scale_travel.xyz + vec3(grown[scale_pick.x], grown[scale_pick.y], grown[scale_pick.z]);
+	vec3 angles = angle_fall.xyz
+			+ vec3(random(id + 11u), random(id + 12u), random(id + 13u)) * rotation_random;
+
 	vec3 point = VERTEX;
 	if (morph) {
 		point = mix(point, CUSTOM0.xyz, sample_track(4, age).x);
 	}
 	if (is_mesh) {
-		point *= scale_travel.xyz;
-		point = rotate_local(point, angle_fall.xyz);
+		point *= size;
+		point = rotate_local(point, angles);
 		if (billboard == 1) {
 			// The mesh keeps its X and Y axes on the screen (PPU 0x5782e0).
 			VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz + point;
@@ -167,10 +189,6 @@ void vertex() {
 		int mirrored = int(random(id + 7u) * 4.0) & uv_flip;
 		vec2 corner = mix(UV, 1.0 - UV, vec2(ivec2(mirrored & 1, mirrored >> 1)));
 		UV = rect.xy + inset + corner * (rect.zw - 2.0 * inset);
-		vec3 size = scale_travel.xyz
-				+ vec3(random(id + 8u), random(id + 9u), random(id + 10u)) * scale_random;
-		vec3 angles = angle_fall.xyz
-				+ vec3(random(id + 11u), random(id + 12u), random(id + 13u)) * rotation_random;
 		int negated = int(random(id + 14u) * 8.0) & flip;
 		angles *= 1.0 - 2.0 * vec3(ivec3(negated & 1, (negated >> 1) & 1, negated >> 2));
 		point = scale_first ? rotate_local(point * size, angles) : rotate_local(point, angles) * size;

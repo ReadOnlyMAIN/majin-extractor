@@ -231,16 +231,17 @@ def emitter(seq, node):
 
 
 def spawn(raw, pool, kind):
-    """Read the values a type 5 particle draws at birth (PPU 0x55cd80, 0x581838).
+    """Read the values a particle draws at birth (PPU 0x55cd80, 0x581838, 0x57b7c8).
 
     The random scale is added to the scale tracks, the random Euler angles to the
-    rotation tracks. Types 4 and 6 use other layouts that are not converted.
+    rotation tracks. Type 4 uses another layout that is not converted.
     """
-    values = controller(raw, pool, 0x108, 0)[0] if kind == 5 else []
+    offset, mode = {5: (0x108, 233), 6: (0x12c, 232)}.get(kind, (None, None))
+    values = controller(raw, pool, offset, 0)[0] if offset else []
     values = list(values[:6]) + [0.0] * (6 - len(values[:6]))
     return dict(scale=values[:3], rotation=values[3:] if raw[3] else [0.0] * 3,
-                # Axis combination of the scale tracks and order against the rotation.
-                scale_mode=raw[233] if kind == 5 else None,
+                # Axis combination of the scale values and order against the rotation.
+                scale_mode=raw[mode] if mode else 0,
                 scale_first=kind != 5 or not raw[234],
                 flip=raw[239] & 7 if kind == 5 else 0,
                 uv_flip=raw[240] & 3 if kind == 5 else 0)
@@ -255,11 +256,14 @@ def track(seq, node):
     appearance = controller(raw, pool, offset, duration, True)
     dynamics = controller(raw, pool, 0xbc, duration)
     motion = controller(raw, pool, 0x8c, duration)
+    # Mesh particles with byte 74 set wrap from the tick at 0x5e back to the one at
+    # 0x60, forever when byte 75 is zero (PPU 0x563240, 0x564ecc).
+    end, start = struct.unpack_from(">2H", raw, 94)
     return dict(spawn=spawn(raw, pool, kind), count=count, duration=duration,
                 appearance=appearance, dynamics=dynamics,
                 motion=motion, mask=struct.unpack_from(">I", raw, offset - 16)[0],
                 blend=list(raw[18:21]), billboard=raw[229], axes=raw[231], align=raw[86],
-                life_extra=raw[66], priority=raw[23], loop=struct.unpack_from(">2H", raw, 96))
+                life_extra=raw[66], emission=raw[65], priority=raw[23], loop=(start, end), looping=bool(raw[74] and not raw[75]))
 
 
 def blend_mode(blend):
@@ -290,10 +294,8 @@ def animation_keys(node):
         x = value[1]
         if kind == 4:
             y = z = x
-        elif kind == 5:
-            x, y, z = scale_axes(tracks["spawn"]["scale_mode"], value[1:4])
         else:
-            y, z = value[2], value[3]
+            x, y, z = expand_axes(tracks["spawn"]["scale_mode"], value[1:4])
         rotation = value[4:7] if kind != 4 else [0, 0, 0]
         uv = value[7:11] if kind == 6 else [0] * 4
         morph = value[19] if kind == 6 else 0
@@ -305,20 +307,49 @@ def animation_keys(node):
 
 
 def ancestry(nodes, node):
-    """Return the nearest emitter and transform, or None for a particle child."""
+    """Return the nearest emitter and transform, plus the particle node emitting it."""
     shape = transform_node = None
     parent = node["parent"]
     while parent is not None:
         ancestor = nodes[parent]
         if ancestor["type"] in (4, 5, 6):
-            return None
+            return shape, None, parent
         if ancestor["type"] == 2 and shape is None:
             shape = ancestor["emitter"]
         if ancestor["type"] == 1:
             transform_node = ancestor
             break
         parent = ancestor["parent"]
-    return shape, transform_node
+    return shape, transform_node, None
+
+
+def emission_rate(motion):
+    return sum(m[0] + m[1] / 2 for m in motion) / len(motion)
+
+
+def birth_burst(nodes, node, parent):
+    """Describe a child emitted once when its parent particle is born, or None.
+
+    The child inherits the parent position, which is its spawn point at that time.
+    Byte 65 set to 1 ties the emission to the death of the parent (PPU 0x560564).
+    Children emitted over the parent life are not converted either.
+    """
+    carrier = nodes[parent]
+    tracks = node["tracks"]
+    if carrier["type"] != 5 or tracks["emission"] == 1:
+        return None
+    shape, origin, grandparent = ancestry(nodes, carrier)
+    rate = emission_rate(carrier["tracks"]["motion"])
+    lives_on = 2 * tracks["duration"] >= carrier["tracks"]["duration"]
+    at_birth = emission_rate(tracks["motion"]) >= tracks["count"] > 0
+    if grandparent is not None or rate <= 0 or not (at_birth and lives_on):
+        return None
+    life = carrier["tracks"]["duration"] + carrier["tracks"]["life_extra"]
+    amount = min(carrier["tracks"]["count"], math.ceil(rate * life))
+    if not amount:
+        return None
+    return dict(seed_node=parent, amount=amount, period=max(life, amount / rate),
+                emitter=shape, origin=origin, burst=tracks["count"])
 
 
 def layers(payload, skipped=None):
@@ -337,17 +368,20 @@ def layers(payload, skipped=None):
                 kind = node["type"]
                 raw = bytes.fromhex(node["raw"])
                 tracks = node["tracks"]
-                found = ancestry(nodes, node)
-                if found is None:
-                    skip("emitted by another particle")
-                    continue
-                shape, origin = found
+                shape, origin, carrier = ancestry(nodes, node)
                 motion = tracks["motion"]
-                rate = sum(m[0] + m[1] / 2 for m in motion) / len(motion)
+                rate = emission_rate(motion)
                 duration, count = tracks["duration"], tracks["count"]
                 if rate <= 0 or not count or not duration:
                     skip("never emits")
                     continue
+                parent = None
+                if carrier is not None:
+                    parent = birth_burst(nodes, node, carrier)
+                    if parent is None:
+                        skip("emitted over the life or at the death of another particle")
+                        continue
+                    origin = parent["origin"]
                 model, quad, frames = 0, None, 1
                 rect = alternate = [0, 0, 1, 1]
                 if kind == 6:
@@ -364,9 +398,13 @@ def layers(payload, skipped=None):
                         alternate = sprite["regions"][1]
                     quad = list(sprite["vertices"])
                     texture = sprite["texture"]
-                life = duration + (tracks["life_extra"] if kind != 6 else 0)
-                persistent = kind == 6 and tracks["loop"][1] > 0
-                amount = min(count, math.ceil(rate * (duration if persistent else life)))
+                life = duration + tracks["life_extra"]
+                persistent = kind == 6 and tracks["looping"]
+                # Immortal particles accumulate until the node limit.
+                amount = count if persistent else min(count, math.ceil(rate * life))
+                period = max(life, amount / rate)
+                if parent:
+                    amount, period = parent["amount"], parent["period"]
                 try:
                     blend = blend_mode(tracks["blend"])
                 except ValueError as error:
@@ -376,11 +414,12 @@ def layers(payload, skipped=None):
                            texture=texture, frames=frames, rect=rect, alternate=alternate,
                            position=origin["position"] if origin else [0, 0, 0],
                            rotation=origin["rotation"] if origin else [0, 0, 0],
-                           emitter=shape, keys=animation_keys(node), count=amount,
-                           duration=duration, life=life, period=max(life, amount / rate),
+                           emitter=shape, parent=parent, keys=animation_keys(node),
+                           count=amount * (parent["burst"] if parent else 1), slots=amount,
+                           duration=duration, life=life, period=period,
                            speed=motion[0][2], speed_range=motion[0][3],
                            blend=blend, priority=tracks["priority"], blend_bytes=tracks["blend"],
-                           billboard=tracks["billboard"] if kind == 5 else 1, axes=tracks["axes"] & 7,
+                           billboard=tracks["billboard"] if kind != 4 else 1, axes=tracks["axes"] & 7,
                            align=tracks["align"] if kind != 6 else 0,
                            loop=tracks["loop"], persistent=persistent, spawn=tracks["spawn"])
 
@@ -399,37 +438,65 @@ def scale_axes(mode, scale):
     return {0: (1, 1, 1), 1: (a, a, a), 2: (a, a, b), 3: (a, b, a), 4: (b, a, a), 5: (a, b, c)}.get(mode, (1, 1, 1))
 
 
+def expand_axes(mode, values):
+    """Apply a particle scale mode. Mode 0 leaves the three values unchanged."""
+    return scale_axes(mode, values) if mode else tuple(values)
+
+
+def emitter_parameters(shape, prefix=""):
+    """Map an emitter to the uniforms that place a birth."""
+    values = shape["values"] if shape else [0, 0, 1, 1, 1] + [0] * 8
+    mode = shape["scale_mode"] if shape else 0
+    return {
+        f"{prefix}radius": vector([values[0] / 100, values[1] / 100]),
+        f"{prefix}scale_axes": vector(scale_axes(mode, values[2:5])),
+        f"{prefix}angle_offset": vector(values[5:7]),
+        f"{prefix}angle_range": vector(values[7:9]),
+    }
+
+
 def vector(values):
     return f'Vector{len(values)}(' + ", ".join(f"{v:.8g}" for v in values) + ")"
 
 
 def shader_parameters(item):
     """Map one layer to the uniforms of map_vfx.gdshader."""
-    values = item["emitter"]["values"] if item["emitter"] else [0, 0, 1, 1, 1] + [0] * 8
-    mode = item["emitter"]["scale_mode"] if item["emitter"] else 0
-    return dict(
+    values = item["emitter"]["values"] if item["emitter"] else [0] * 13
+    pick = expand_axes(item["spawn"]["scale_mode"], (0, 1, 2))
+    params = dict(
         region=vector(item["rect"]), alternate=vector(item["alternate"]), frames=item["frames"],
         row=item["row"], duration=item["duration"], lifetime=item["life"], period=item["period"],
-        amount=item["count"], speed=vector([item["speed"] / 100, item["speed_range"] / 100]),
-        radius=vector([values[0] / 100, values[1] / 100]),
-        scale_axes=vector(scale_axes(mode, values[2:5])),
-        angle_offset=vector(values[5:7]), angle_range=vector(values[7:9]),
+        amount=item["slots"], speed=vector([item["speed"] / 100, item["speed_range"] / 100]),
+        **emitter_parameters(item["emitter"]),
         heading_offset=vector(values[9:11]), heading_range=vector(values[11:13]),
         direction_mode=item["emitter"]["direction_mode"] if item["emitter"] else 3,
         billboard=item["billboard"], align=item["align"], axes=item["axes"],
         scale_random=vector(item["spawn"]["scale"]), rotation_random=vector(item["spawn"]["rotation"]),
+        scale_pick="Vector3i({}, {}, {})".format(*pick),
         flip=item["spawn"]["flip"], uv_flip=item["spawn"]["uv_flip"],
         scale_first=str(item["spawn"]["scale_first"]).lower(),
         is_mesh=str(item["kind"] == 6).lower(), morph=str(item["morph"]).lower(),
         sky=str(item["kind"] == 4).lower(), persistent=str(item["persistent"]).lower(),
         loop_range=vector([min(v, item["duration"]) for v in item["loop"]]))
+    if item["parent"]:
+        # Replay the births of the parent layer, which uses this seed.
+        params.update(burst=item["parent"]["burst"],
+                      parent_seed=item["effect"] * 256 + item["parent"]["seed_node"],
+                      **emitter_parameters(item["parent"]["emitter"], "parent_"))
+    return params
+
+
+def emitter_reach(shape):
+    values = shape["values"] if shape else [0] * 13
+    mode = shape["scale_mode"] if shape else 0
+    return (values[0] + values[1]) / 100 * max(1, *map(abs, scale_axes(mode, values[2:5])))
 
 
 def bounds(item, keys):
     """Return a conservative half extent in metres around the emitter."""
-    values = item["emitter"]["values"] if item["emitter"] else [0] * 13
-    mode = item["emitter"]["scale_mode"] if item["emitter"] else 0
-    reach = (values[0] + values[1]) / 100 * max(1, *map(abs, scale_axes(mode, values[2:5])))
+    reach = emitter_reach(item["emitter"])
+    if item["parent"]:
+        reach += emitter_reach(item["parent"]["emitter"])
     travel = max(abs(k[7]) for k in keys) * (abs(item["speed"]) + abs(item["speed_range"])) / 100
     fall = max(abs(k[11]) for k in keys)
     size = max(map(abs, item["quad"])) / 100 if item["quad"] else 8
