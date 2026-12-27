@@ -13,7 +13,7 @@ Omit `--project` to stop after extraction. The intermediate directory
 the original SQB records, key pools, hierarchy, sparse bindings, decoded
 channels, GOB triangles and LPT values. The last step installs the native
 resources in `original_files/decoded/map/map513/vfx` and instances
-`effects.tscn` under `Map513` in `castle_opening.tscn`. The existing
+`effects.tscn` under `Map513` in `levels/castle_opening/castle_opening.tscn`. The existing
 map transform applies once. Four placeholder flame meshes are removed.
 
 ## Evidence

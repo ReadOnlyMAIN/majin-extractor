@@ -70,7 +70,7 @@ func _run() -> void:
 	assert(menu.page == "main")
 	menu.queue_free()
 	await process_frame
-	var scene := load("res://castle_opening.tscn") as PackedScene
+	var scene := load("res://levels/castle_opening/castle_opening.tscn") as PackedScene
 	var castle := scene.instantiate()
 	root.add_child(castle)
 	await process_frame

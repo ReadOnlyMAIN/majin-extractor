@@ -85,7 +85,7 @@ class MapVfxTool(Tool):
             scene = parent = ""
         else:
             if int(number) == 513:
-                scene = scene or "castle_opening.tscn"
+                scene = scene or "levels/castle_opening/castle_opening.tscn"
                 parent = parent or "Map513"
             if not scene or not parent:
                 raise ValueError("Enter both the target scene and its map parent node.")

@@ -112,7 +112,8 @@ class WindowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="map vfx ") as folder:
             project = Path(folder)
             (project / "project.godot").touch()
-            scene = project / "castle_opening.tscn"
+            scene = project / "levels/castle_opening/castle_opening.tscn"
+            scene.parent.mkdir(parents=True)
             scene.touch()
             self.select("conversion.map_vfx", "513", ".", "", folder, "", scene, "Map513")
             page = self.window.scroll.widget()
@@ -126,7 +127,7 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(extraction, ["conversion.map_vfx", "--map", "513", "--root", ".",
                                           "--out", "output/map513-vfx"])
             self.assertEqual(command(1), extraction + ["--project", folder, "--resources-only"])
-            self.assertEqual(command(2), extraction + ["--project", folder, "--scene", scene.name,
+            self.assertEqual(command(2), extraction + ["--project", folder, "--scene", "levels/castle_opening/castle_opening.tscn",
                                                        "--parent", "Map513"])
             scene.unlink()
             with self.assertRaisesRegex(ValueError, "tscn"):

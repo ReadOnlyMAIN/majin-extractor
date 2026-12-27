@@ -3,7 +3,7 @@ extends SceneTree
 
 func _initialize() -> void:
 	quit(1)  # Keep a failed assertion from leaving a headless process running.
-	var castle := (load("res://castle_opening.tscn") as PackedScene).instantiate()
+	var castle := (load("res://levels/castle_opening/castle_opening.tscn") as PackedScene).instantiate()
 	var effects := castle.get_node("Map513/MapEffects")
 	var total := 0
 	var layers := 0

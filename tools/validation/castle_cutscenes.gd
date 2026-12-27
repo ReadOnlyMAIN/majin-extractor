@@ -6,7 +6,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
-	var castle := (load("res://castle_opening.tscn") as PackedScene).instantiate()
+	var castle := (load("res://levels/castle_opening/castle_opening.tscn") as PackedScene).instantiate()
 	root.add_child(castle)
 	await process_frame
 	var manager = castle.get_node("Cutscenes")

@@ -596,8 +596,8 @@ def main(default=None):
         from .map513_vfx import CASTLE, remove_placeholders
         profile = CASTLE
         if not args.resources_only and not args.scene:
-            args.scene, args.parent = Path("castle_opening.tscn"), "Map513"
-        if args.scene == Path("castle_opening.tscn") and args.parent == "Map513":
+            args.scene, args.parent = Path("levels/castle_opening/castle_opening.tscn"), "Map513"
+        if args.scene == Path("levels/castle_opening/castle_opening.tscn") and args.parent == "Map513":
             prepare = remove_placeholders
     run(profile, args.root, args.out or Path(f"output/{profile.name}-vfx"), args.godot,
         args.project, args.scene, args.parent, prepare)

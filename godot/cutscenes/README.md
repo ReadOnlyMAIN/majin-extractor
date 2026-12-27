@@ -20,7 +20,7 @@ python -m tools.conversion.map513_audio "$shots/audio" "$PROJECT/language_packs"
 ```
 
 Attach castle_cutscenes.gd to a Node named Cutscenes after Player in
-castle_opening.tscn. The director inherits Map513's transform. Each new
+levels/castle_opening/castle_opening.tscn. The director inherits Map513's transform. Each new
 sequence can reuse cutscene_player.gd with an AnimationLibrary containing
 zero-padded shot names, Camera tracks and Actor0, Actor1, etc. in model order.
 Connect finished before calling play. Both normal completion and skipping

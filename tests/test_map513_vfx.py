@@ -88,13 +88,14 @@ class CastleTest(unittest.TestCase):
         from tools.conversion.map_vfx import run
 
         godot = Path("output/Godot_v4.8-stable_linux.x86_64").resolve()
-        scene = Path("castle_opening.tscn")
+        scene = Path("levels/castle_opening/castle_opening.tscn")
         original = ('[gd_scene format=3]\n[node name="CastleOpening" type="Node3D"]\n'
                     '[node name="Map513" type="Node3D" parent="."]\n'
                     '[node name="Architecture" parent="Map513" instance=ExtResource("1_map")]\n'
                     '[node name="WallsAndFloor" type="StaticBody3D" parent="Map513"]\n')
         with tempfile.TemporaryDirectory() as folder:
             project = Path(folder)
+            (project / scene).parent.mkdir(parents=True)
             (project / scene).write_text(original)
             results = []
             for _ in range(2):

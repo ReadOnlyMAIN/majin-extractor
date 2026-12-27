@@ -53,7 +53,7 @@ def configure_map_vfx(form):
         folder = f"output/map{int(value):03d}-vfx" if valid else ""
         output.setProperty("default_folder", folder)
         output.setPlaceholderText(folder)
-        scene.setPlaceholderText("castle_opening.tscn" if value == "513" else "Project-relative .tscn path")
+        scene.setPlaceholderText("levels/castle_opening/castle_opening.tscn" if value == "513" else "Project-relative .tscn path")
         parent.setPlaceholderText("Map513" if value == "513" else "Direct child of the scene root")
 
     def choose_scene():
