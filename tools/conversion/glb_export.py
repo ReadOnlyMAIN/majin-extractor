@@ -9,6 +9,7 @@ import hashlib
 import json
 import math
 import struct
+from urllib.parse import quote
 
 
 def split_objects(vertices, mesh_parts, mode):
@@ -182,6 +183,26 @@ def tangent_frame(vertex, normal):
     return (*tangent, sign)
 
 
+def gltf_alpha_mode(material, map_geometry=False):
+    """Return the glTF alpha mode, or ``None`` for an opaque material.
+
+    The DDM render state is authoritative: opaque map materials often store
+    unrelated data (blend or reflection masks) in the texture alpha channel.
+    Without a decoded state, only non-map models fall back to that channel.
+    """
+    mode = (material.get('render_state') or {}).get('mode')
+    if mode:
+        return {'alpha_scissor': 'MASK', 'alpha_blend': 'BLEND'}.get(mode)
+    if map_geometry:
+        return None
+    for texture in material.get('textures', []):
+        content = (texture.get('conversion') or {}).get('content', {})
+        if (texture.get('role') == 'diffuse' and texture.get('output')
+                and content.get('alpha_min', 255) < 255):
+            return 'MASK'
+    return None
+
+
 def add_legacy_specular_extension(doc, item, phong, estimate=None):
     """Preserve legacy Ks or an explicit family policy as dielectric specular."""
     specular = phong.get('specular')
@@ -210,8 +231,12 @@ def add_legacy_specular_extension(doc, item, phong, estimate=None):
 
 def write_glb(path, vertices, mesh_parts, materials, object_name, scale,
               mode='connected', image_data=None, roughness=None,
-              excluded_materials=None, preserve_source_origin=False, map_pbr=False):
+              excluded_materials=None, preserve_source_origin=False, map_pbr=False,
+              map_geometry=False, image_uri_prefix=None):
     """Write nodes with local origins, material primitives, and embedded PNGs.
+
+    ``image_uri_prefix`` references the PNG files on disk instead of embedding
+    them, so several GLB files can share one set of textures.
 
     Exact identical local meshes share a mesh index, including materials and
     every exported vertex attribute. No approximate instance matching is used.
@@ -257,14 +282,17 @@ def write_glb(path, vertices, mesh_parts, materials, object_name, scale,
                 raise ValueError(f'Expected a PNG texture: {output}')
             images = doc.setdefault('images', [])
             textures = doc.setdefault('textures', [])
-            images.append({'bufferView': view(payload), 'mimeType': 'image/png',
-                           'name': output})
+            source = ({'bufferView': view(payload), 'mimeType': 'image/png'}
+                      if image_uri_prefix is None
+                      else {'uri': quote(image_uri_prefix + output)})
+            images.append(source | {'name': output})
             textures.append({'source': len(images) - 1})
             texture_cache[output] = len(textures) - 1
         return texture_cache[output]
 
     material_indices = {}
     textured_map_materials = set()
+    blended_materials = set()
     for material in materials:
         phong = material.get('phong') or {}
         diffuse = [min(1.0, max(0.0, x)) for x in phong.get('diffuse', [1, 1, 1])]
@@ -299,12 +327,15 @@ def write_glb(path, vertices, mesh_parts, materials, object_name, scale,
                     # an albedo tint. Keep it available in legacy_phong.
                     pbr['baseColorFactor'] = [1.0] * 4
                     textured_map_materials.add(material['index'])
-                content = (texture.get('conversion') or {}).get('content', {})
-                if content.get('alpha_min', 255) < 255:
-                    item['alphaMode'] = 'MASK'
-                    item['alphaCutoff'] = 0.5
             else:
                 item['normalTexture'] = info
+        alpha_mode = gltf_alpha_mode(material, map_geometry)
+        if alpha_mode:
+            item['alphaMode'] = alpha_mode
+            if alpha_mode == 'MASK':
+                item['alphaCutoff'] = 0.5
+            else:
+                blended_materials.add(material['index'])
         material_indices[material['index']] = len(doc['materials'])
         doc['materials'].append(item)
 
@@ -370,10 +401,18 @@ def write_glb(path, vertices, mesh_parts, materials, object_name, scale,
             for material, count, index_count, streams, index_bytes, bounds in packed:
                 # Preserve map blend weights without multiplying glTF albedo/alpha.
                 color_label = '_DDM_COLOR' if material in textured_map_materials else 'COLOR_0'
+                alpha_only = None
+                if color_label == '_DDM_COLOR' and material in blended_materials:
+                    # Blended passes still need their authored vertex opacity.
+                    alpha_only = b''.join(
+                        struct.pack('<4f', 1.0, 1.0, 1.0, value[3])
+                        for value in struct.iter_unpack('<4f', streams[3]))
                 attrs = {label: accessor(stream, count, kind, bounds=bounds if label == 'POSITION' else None)
                          for label, stream, kind in zip(
                              ('POSITION', 'NORMAL', 'TEXCOORD_0', color_label, 'TANGENT'), streams,
                              ('VEC3', 'VEC3', 'VEC2', 'VEC4', 'VEC4'))}
+                if alpha_only is not None:
+                    attrs['COLOR_0'] = accessor(alpha_only, count, 'VEC4')
                 primitives.append({'attributes': attrs,
                                    'indices': accessor(index_bytes, index_count, 'SCALAR', 5125),
                                    'material': material_indices[material], 'mode': 4})

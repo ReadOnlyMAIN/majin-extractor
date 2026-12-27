@@ -399,6 +399,9 @@ func _load_bindings() -> Dictionary:
 	_spring_bone_collisions = []
 	var result := {}
 	var model_base := get_source_file().get_base_dir()
+	# Instanced map assets share the manifest of the map that owns them.
+	if model_base.get_file() == "assets":
+		model_base = model_base.get_base_dir()
 	var manifest_path := model_base.path_join(BINDINGS_RELATIVE_PATH)
 	if not FileAccess.file_exists(manifest_path):
 		push_warning("majin_import: no manifest found at %s" % manifest_path)

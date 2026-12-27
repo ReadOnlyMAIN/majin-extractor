@@ -363,6 +363,25 @@ code for DDM variants with no source alpha masks. It is automatically disabled
 for a model such as map101 where authored vertex alpha exists, preventing a
 second heuristic blend from being applied over the original paint weights.
 
+### Instanced maps (Godot export only)
+
+The Godot export uses `--object-mode instances` for `KB/map` folders. Instead of
+one `<map>.glb`, it writes `<map>.tscn`, `<map>_static.glb` and one GLB per
+repeated component under `assets/`; all of them share the PNG files in
+`textures/`. Open-format and Blender exports are unchanged: they still produce a
+single complete GLB.
+
+Components are considered copies when topology, materials, UVs and vertex alpha
+match and one rotation, translation and uniform scale maps one onto the other.
+A component is only split out when this saves at least 32 triangles. These are
+reconstructed copies, not recovered authoring instances. Vertex RGB, which holds
+lighting baked for one position, is replaced by white in this mode: relight the
+scene in Godot. Instancing reduces stored geometry but adds draw calls on
+renderers without automatic instancing (Mobile and Compatibility).
+
+GLB transparency follows the decoded material render state. Opaque map materials
+stay opaque even when their texture alpha holds unrelated data.
+
 For maps, `--object-mode auto` (the default) creates one selectable GLB node per
 connected geometry component, joining exact shared edges across material/UV
 seams while preserving vertex attributes. Other models remain one object with

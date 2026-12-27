@@ -26,10 +26,12 @@ from .skinned import analyze_skinned_file, find_skinned_geometry_header
 try:
     from ..blend_mask import DEFAULT_BLEND_RADIUS
     from ..glb_export import write_glb
+    from ..map_instancing import write_instanced_map
     from ..godot_export import _fold_multipass_details, write_godot_material_assets
 except ImportError:
     from blend_mask import DEFAULT_BLEND_RADIUS
     from glb_export import write_glb
+    from map_instancing import write_instanced_map
     from godot_export import _fold_multipass_details, write_godot_material_assets
 
 
@@ -384,14 +386,25 @@ def analyze_file(
             fold["overlay_material_index"] for fold in detail_folds
         }
 
-    report["glb_export"] = write_glb(
-        mesh_path, vertices, mesh_parts, materials, path.stem, args.scale,
-        mode=object_mode, image_data=image_data,
+    is_map = bool(sections) and path.stem.lower().startswith("map")
+    glb_options = dict(
         roughness=getattr(args, "roughness", None),
         excluded_materials=excluded_materials,
-        preserve_source_origin=is_instance_asset,
-        map_pbr=bool(sections) and path.stem.lower().startswith("map") and not uses_godot_materials(args),
+        map_pbr=is_map and not uses_godot_materials(args),
+        map_geometry=is_map,
     )
+    if object_mode == "instances":
+        report["glb_export"] = write_instanced_map(
+            out_dir, vertices, mesh_parts, materials, path.stem, args.scale,
+            image_data=image_data, **glb_options,
+        )
+        mesh_path = out_dir / report["glb_export"]["scene"]
+    else:
+        report["glb_export"] = write_glb(
+            mesh_path, vertices, mesh_parts, materials, path.stem, args.scale,
+            mode=object_mode, image_data=image_data,
+            preserve_source_origin=is_instance_asset, **glb_options,
+        )
     if uses_godot_materials(args):
         report["godot_materials"] = write_godot_material_assets(
             out_dir, materials, image_data,

@@ -110,7 +110,8 @@ def main(argv: list[str] | None = None) -> int:
         run([
             sys.executable, str(DDM_CONVERTER), str(folder), str(output_folder.parent),
             "--recursive", "--final", "--material-mode", "godot",
-            "--object-mode", "auto", "--scale", "0.01",
+            "--object-mode", "instances" if folder.parent.name == "map" else "auto",
+            "--scale", "0.01",
             "--texture-root", str(kb_root),
             "--animations", args.animations if not player_family or folder.name == player_family + "00" else "none",
             *(["--master-softbody"] if softbody else []),

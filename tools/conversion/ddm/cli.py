@@ -118,12 +118,13 @@ def main():
             "'original-godot' is a deprecated alias of 'godot'."
         ),
     )
-    ap.add_argument("--object-mode", choices=("auto", "connected", "submeshes", "single"),
+    ap.add_argument("--object-mode", choices=("auto", "connected", "submeshes", "single", "instances"),
                     default="auto", help=(
                         "GLB object separation: auto keeps KB/instance assets and "
                         "character models together, and splits map geometry into "
                         "connected components. Components are reconstructed, not "
-                        "original DDM authoring instances."))
+                        "original DDM authoring instances. instances writes "
+                        "repeated components once, plus a Godot scene placing them."))
     ap.add_argument(
         "--roughness",
         type=float,
