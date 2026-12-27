@@ -39,23 +39,40 @@ func bake_mesh(model: Dictionary, alternate: Array) -> ArrayMesh:
 	return mesh
 
 
+func bake_quad(corners: Array) -> ArrayMesh:
+	var vertices := PackedVector3Array()
+	for i in 4:
+		vertices.append(Vector3(corners[3 * i], corners[3 * i + 1], corners[3 * i + 2]) * 0.01)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	# Source corners run from bottom left, counterclockwise.
+	arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0)])
+	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 0, 2, 3])
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
 func _initialize() -> void:
 	var job: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://job.json"))
 	destination = job.destination
-	var tracks := Image.create_empty(int(job.width), job.rows.size() * 4, false, Image.FORMAT_RGBAH)
+	var tracks := Image.create_empty(int(job.width), job.rows.size() * 5, false, Image.FORMAT_RGBAH)
 	for row in job.rows.size():
 		var keys: Array = job.rows[row]
 		for frame in keys.size():
 			var k: Array = keys[frame]
-			tracks.set_pixel(frame, 4 * row, Color8(k[0], k[1], k[2], k[3]))
-			for channel in range(1, 4):
+			tracks.set_pixel(frame, 5 * row, Color8(k[0], k[1], k[2], k[3]))
+			for channel in range(1, 5):
 				var i := channel * 4
-				tracks.set_pixel(frame, 4 * row + channel, Color(k[i], k[i+1], k[i+2], k[i+3]))
+				tracks.set_pixel(frame, 5 * row + channel, Color(k[i], k[i+1], k[i+2], k[i+3]))
 	save_asset(ImageTexture.create_from_image(tracks), "tracks.res")
 	for key in job.textures:
 		var image := Image.load_from_file(job.source + "/" + str(int(key)) + ".png")
 		image.generate_mipmaps()
 		save_asset(ImageTexture.create_from_image(image), "texture_%d.res" % key)
+	for index in job.quads.size():
+		save_asset(bake_quad(job.quads[index]), "quad_%d.res" % index)
 	for key in job.used_models:
 		var alternate: Array = []
 		if job.morph_pairs.has(key):

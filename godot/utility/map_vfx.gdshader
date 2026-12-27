@@ -1,91 +1,180 @@
 shader_type spatial;
-render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, blend_mix;
+render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, skip_vertex_transform, blend_mix;
+// Stateless replay of PS3 SQB particle nodes. Each instance is one particle slot.
+// Times are source ticks (30 per second), lengths are metres.
 
 uniform sampler2D atlas : source_color, repeat_enable, filter_linear_mipmap;
 uniform sampler2D tracks : filter_nearest, repeat_disable;
-uniform vec4 region;
-uniform vec4 alternate;
-uniform vec2 span;
-uniform vec3 spread;
-uniform vec3 axes;
-uniform vec3 angles;
-uniform vec3 arc;
-uniform float pitch_range;
-uniform int frames;
-uniform int model;
-uniform bool morph;
+uniform int seed;
 uniform int row;
 uniform int duration;
+uniform int lifetime; // duration plus the random extra lifetime
+uniform float period; // ticks between two births of the same slot
 uniform int amount;
+uniform vec2 speed; // base and random part, per tick
+uniform vec2 radius; // base and random part
+uniform vec3 scale_axes;
+uniform vec2 angle_offset; // pitch, yaw of the spawn position
+uniform vec2 angle_range;
+uniform vec2 heading_offset; // pitch, yaw of the velocity
+uniform vec2 heading_range;
+uniform int direction_mode; // 0 radial, 1 independent, 2 relative, 3 forward
+uniform int billboard; // 0 world, 1 camera, 3 vertical axis
+uniform int align; // 0 none, otherwise follow the velocity
+uniform int axes; // rotation mask: 1 X, 2 Y, 4 Z
+uniform vec4 region;
+uniform vec4 alternate;
+uniform int frames;
+uniform bool is_mesh;
+uniform bool morph;
 uniform bool sky;
-uniform float sky_depth;
-uniform bool horizontal;
+uniform bool persistent;
+uniform vec2 loop_range;
+// Sky sequences sit behind the level. Scaling distance and size keeps their screen footprint.
+const float SKY_SCALE = 20.0;
 varying vec4 tint;
 
-float noise_id(float n) {
-	return fract(sin(n * 17.73) * 4375.5);
+float random(uint n) {
+	n = (n ^ 61u) ^ (n >> 16u);
+	n *= 9u;
+	n ^= n >> 4u;
+	n *= 668265261u;
+	n ^= n >> 15u;
+	return float(n & 16777215u) / 16777216.0;
+}
+
+// Forward is +Z. A negative pitch points up.
+vec3 spherical(float pitch, float yaw) {
+	return vec3(cos(pitch) * sin(yaw), -sin(pitch), cos(pitch) * cos(yaw));
 }
 
 mat2 rotate_plane(float angle) {
-	float c = cos(angle);
-	float s = sin(angle);
-	return mat2(vec2(c, s), vec2(-s, c));
+	return mat2(vec2(cos(angle), sin(angle)), vec2(-sin(angle), cos(angle)));
+}
+
+vec3 rotate_local(vec3 point, vec3 angle) {
+	if ((axes & 1) != 0) {
+		point.yz = rotate_plane(angle.x) * point.yz;
+	}
+	if ((axes & 2) != 0) {
+		point.zx = rotate_plane(angle.y) * point.zx;
+	}
+	if ((axes & 4) != 0) {
+		point.xy = rotate_plane(angle.z) * point.xy;
+	}
+	return point;
+}
+
+vec4 sample_track(int texel, float age) {
+	int tick = int(age);
+	ivec2 key = ivec2(tick, 5 * row + texel);
+	ivec2 next = ivec2(min(tick + 1, duration), key.y);
+	return mix(texelFetch(tracks, key, 0), texelFetch(tracks, next, 0), fract(age));
+}
+
+vec3 to_linear(vec3 color) {
+	return mix(pow((color + 0.055) / 1.055, vec3(2.4)), color / 12.92, lessThan(color, vec3(0.04045)));
 }
 
 void vertex() {
-	float seed = dot(MODEL_MATRIX[3].xyz, vec3(0.13, 0.37, 0.57)) + float(row);
-	float cycle = TIME * 30.0 / float(duration) + fract(seed) + float(INSTANCE_ID) / float(amount);
-	float age = fract(cycle);
-	float id = seed + float(INSTANCE_ID) * 3.0 + floor(cycle) * 43.0;
-	vec3 random_pos = vec3(noise_id(id), noise_id(id + 1.0), noise_id(id + 2.0)) * 2.0 - 1.0;
-	ivec2 key = ivec2(int(age * float(duration) + 0.5), 4 * row);
-	tint = texelFetch(tracks, key, 0) * COLOR;
-	vec4 scale_angle = texelFetch(tracks, key + ivec2(0, 1), 0);
-	vec4 scroll = texelFetch(tracks, key + ivec2(0, 2), 0);
-	vec4 motion = texelFetch(tracks, key + ivec2(0, 3), 0);
-	vec3 offset = spread * random_pos;
-	offset.xz = rotate_plane(angles.y + random_pos.x * arc.x) * offset.xz;
-	offset *= axes;
-	vec3 direction = vec3(0.0, 1.0, 0.0);
-	if (any(notEqual(axes, vec3(0.0)))) {
-		float pitch = arc.y + random_pos.y * pitch_range;
-		direction = vec3(0.0, -sin(pitch), cos(pitch));
-		direction.xz = rotate_plane(angles.y + random_pos.z * arc.x) * direction.xz;
+	float time = TIME * 30.0 + random(uint(seed)) * period + float(INSTANCE_ID) * period / float(amount);
+	float cycle = floor(time / period);
+	float elapsed = mod(time, period);
+	uint id = uint(seed) * 7919u + uint(INSTANCE_ID) * 131u + uint(persistent ? 0.0 : cycle) * 104729u;
+	// A longer random lifetime plays the same tracks more slowly.
+	float life = float(duration) + floor(random(id) * float(lifetime - duration + 1));
+	float age = elapsed * float(duration) / life;
+	bool alive = elapsed < life;
+	if (persistent) {
+		age = TIME * 30.0;
+		if (age > loop_range.y) {
+			age = loop_range.x + mod(age - loop_range.x, max(loop_range.y - loop_range.x, 1.0));
+		}
+		alive = true;
 	}
-	offset += motion.x * direction;
-	offset.y += motion.y;
+	age = clamp(age, 0.0, float(duration));
 
-	if (model == 0) {
-		float frame = floor(age * float(frames));
-		float columns = round(1.0 / region.z);
-		vec2 cell = vec2(mod(frame, columns), floor(frame / columns));
-		vec4 rect = vec4(region.xy + cell * region.zw, region.zw);
-		if (frames == 2 && frame > 0.0) {
-			rect = alternate;
+	vec4 color = texelFetch(tracks, ivec2(int(age), 5 * row), 0) * COLOR;
+	tint = vec4(to_linear(color.rgb), color.a);
+	vec4 scale_travel = sample_track(1, age);
+	vec4 angle_fall = sample_track(2, age);
+	vec4 scroll = sample_track(3, age);
+
+	vec2 spread = vec2(random(id + 1u), random(id + 2u)) - 0.5;
+	vec2 position_angle = angle_offset + spread * angle_range;
+	vec3 outward = spherical(position_angle.x, position_angle.y);
+	vec3 origin = outward * (radius.x + random(id + 3u) * radius.y) * scale_axes;
+	vec2 wobble = (vec2(random(id + 4u), random(id + 5u)) - 0.5) * heading_range;
+	vec3 direction = vec3(0.0, 0.0, 1.0);
+	if (direction_mode == 0) {
+		direction = dot(origin, origin) > 0.0 ? normalize(origin) : outward;
+	} else if (direction_mode == 1) {
+		direction = spherical(heading_offset.x + wobble.x, heading_offset.y + wobble.y);
+	} else if (direction_mode == 2) {
+		vec2 heading = position_angle + heading_offset + wobble;
+		direction = spherical(heading.x, heading.y);
+	}
+	float velocity = speed.x + random(id + 6u) * speed.y;
+	vec3 local = origin + direction * velocity * scale_travel.w;
+
+	mat3 emitter_basis = mat3(MODEL_MATRIX);
+	vec3 world = (MODEL_MATRIX * vec4(local, 1.0)).xyz;
+	if (sky) {
+		world = CAMERA_POSITION_WORLD + emitter_basis * local * SKY_SCALE;
+	}
+	world.y += angle_fall.w;
+	// World velocity of this tick, used to stretch streaks along their path.
+	vec4 before = sample_track(1, max(age - 1.0, 0.0));
+	vec4 fallen = sample_track(2, max(age - 1.0, 0.0));
+	vec3 motion = emitter_basis * direction * velocity * (scale_travel.w - before.w);
+	motion.y += angle_fall.w - fallen.w;
+
+	vec3 point = VERTEX;
+	if (morph) {
+		point = mix(point, CUSTOM0.xyz, sample_track(4, age).x);
+	}
+	if (is_mesh) {
+		point *= scale_travel.xyz;
+		point = rotate_local(point, angle_fall.xyz);
+		VERTEX = (VIEW_MATRIX * vec4(world + emitter_basis * point, 1.0)).xyz;
+		UV += scroll.xy + scroll.zw;
+	} else {
+		float frame = min(floor(age * float(frames) / float(duration)), float(frames - 1));
+		vec4 rect = region;
+		if (frames == 2) {
+			rect = frame > 0.0 ? alternate : region;
+		} else if (frames > 1) {
+			float columns = round(1.0 / region.z);
+			rect.xy += vec2(mod(frame, columns), floor(frame / columns)) * region.zw;
 		}
 		vec2 inset = 0.5 / vec2(textureSize(atlas, 0));
 		UV = rect.xy + inset + UV * (rect.zw - 2.0 * inset);
-		vec2 point = rotate_plane(scale_angle.w) * (VERTEX.xy * span * scale_angle.xy);
-		if (horizontal) {
-			VERTEX = offset + vec3(point.x, 0.0, point.y);
+		point = rotate_local(point, angle_fall.xyz) * scale_travel.xyz;
+		if (sky) {
+			point *= SKY_SCALE;
+		}
+		bool streak = align != 0 && length(motion) > 0.0001;
+		if (billboard == 0) {
+			VERTEX = (VIEW_MATRIX * vec4(world + emitter_basis * point, 1.0)).xyz;
+		} else if (billboard == 3) {
+			vec3 up = streak ? normalize(motion) : vec3(0.0, 1.0, 0.0);
+			vec3 to_camera = CAMERA_POSITION_WORLD - world;
+			vec3 right = cross(up, to_camera);
+			right = dot(right, right) > 0.0001 ? normalize(right) : INV_VIEW_MATRIX[0].xyz;
+			vec3 offset = right * point.x + up * point.y + normalize(cross(right, up)) * point.z;
+			VERTEX = (VIEW_MATRIX * vec4(world + offset, 1.0)).xyz;
 		} else {
-			vec3 center = (MODELVIEW_MATRIX * vec4(offset, 1.0)).xyz;
-			if (sky) {
-				center = offset + vec3(0.0, 0.0, -sky_depth);
+			vec2 on_screen = (mat3(VIEW_MATRIX) * motion).xy;
+			if (streak && length(on_screen) > 0.0001) {
+				vec2 up = normalize(on_screen);
+				point.xy = mat2(vec2(up.y, -up.x), up) * point.xy;
 			}
-			MODELVIEW_MATRIX = mat4(1.0);
-			VERTEX = center + vec3(point, 0.0);
+			VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz + point;
 		}
-	} else {
-		if (morph) {
-			VERTEX = mix(VERTEX, CUSTOM0.xyz, motion.z);
-		}
-		VERTEX *= scale_angle.xyz;
-		VERTEX.xz = rotate_plane(motion.w) * VERTEX.xz;
-		VERTEX.xy = rotate_plane(scale_angle.w) * VERTEX.xy;
-		VERTEX += offset;
-		UV += scroll.xy;
-		UV += scroll.zw;
+		NORMAL = vec3(0.0, 0.0, 1.0);
+	}
+	if (!alive) {
+		VERTEX = vec3(0.0);
 	}
 }
 
@@ -93,4 +182,6 @@ void fragment() {
 	vec4 pixel = texture(atlas, UV);
 	ALBEDO = pixel.rgb * tint.rgb;
 	ALPHA = pixel.a * tint.a;
+	// Particles have no surface normals. Lit variants face the viewer on both sides.
+	NORMAL = VIEW;
 }

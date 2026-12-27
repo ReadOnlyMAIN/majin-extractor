@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import re
 import shutil
 import struct
@@ -33,6 +34,8 @@ class MapProfile:
 
 
 HERE = Path(__file__).resolve().parent
+# Common bank normal maps drawn by the original screen distortion pass.
+DISTORTION_TEXTURES = {1008}
 
 
 def placements(data):
@@ -157,6 +160,10 @@ def extract(root, out, profile):
                     model = mesh_slots[str(mesh_slot)]
                     texture_slot = profile.texture_slots.get(model, raw[238])
                     node.update(model=model, texture=texture_slots[str(texture_slot)])
+                if node["type"] == 1:
+                    node.update(transform(bytes.fromhex(node["raw"])))
+                if node["type"] == 2:
+                    node["emitter"] = emitter(seq, node)
                 if node["type"] in (4, 5, 6):
                     node["tracks"] = track(seq, node)
                     node.pop("keys", None)
@@ -206,6 +213,21 @@ def controller(raw, pool, offset, duration, rgba=False):
     return rows
 
 
+def transform(raw):
+    """Read the position and Euler rotation (radians) of a type 1 node."""
+    values = struct.unpack_from(">10f", raw, 44)
+    return {"position": list(values[4:7]), "rotation": list(values[7:10])}
+
+
+def emitter(seq, node):
+    """Read the 13 channel emitter controller of a type 2 node (PPU 0x55d474)."""
+    raw = bytes.fromhex(node["raw"])
+    values = controller(raw, bytes.fromhex(seq["pool_hex"]), 36, 0)[0]
+    if len(values) != 13:
+        raise ValueError("Unsupported emitter layout")
+    return {"values": values, "scale_mode": raw[16], "direction_mode": raw[17]}
+
+
 def track(seq, node):
     raw = bytes.fromhex(node["raw"])
     pool = bytes.fromhex(seq["pool_hex"])
@@ -217,84 +239,181 @@ def track(seq, node):
     motion = controller(raw, pool, 0x8c, duration)
     return dict(count=count, duration=duration, appearance=appearance, dynamics=dynamics,
                 motion=motion, mask=struct.unpack_from(">I", raw, offset - 16)[0],
-                blend=list(raw[232:234]), orientation=raw[229], loop=struct.unpack_from(">2H", raw, 96))
+                blend=list(raw[18:21]), billboard=raw[229], axes=raw[231], align=raw[86],
+                life_extra=raw[66], loop=struct.unpack_from(">2H", raw, 96))
+
+
+def blend_mode(blend):
+    """Translate the node blend byte (PPU 0x565fdc) to a Godot render mode."""
+    mode, source, destination = blend
+    # Mode 2 indexes the GL factor table at 0xd70878.
+    factors = (0, 1, 0x302, 0x300, 0x306, 0x303, 0x301, 0x304)
+    # Mode 1 is opaque. The mix shader keeps it opaque where the texture is.
+    modes = {0: "mix", 1: "mix", 3: "mix", 4: "add"}
+    if mode in modes:
+        return modes[mode]
+    if mode == 2 and max(source, destination) < len(factors):
+        pair = factors[source], factors[destination]
+        known = {(0x302, 0x303): "mix", (0x302, 1): "add", (0x306, 0): "mul", (0, 0x300): "mul"}
+        if pair in known:
+            return known[pair]
+    raise ValueError(f"Unsupported SQB blend {blend}")
 
 
 def animation_keys(node):
-    """Bake the source channels to four RGBA texels per tick, lengths in metres."""
+    """Bake five RGBA texels per tick. Lengths are in metres."""
     tracks = node["tracks"]
     kind = node["type"]
-    distance = velocity = gravity = 0.0
+    travel = fall = 0.0
     keys = []
-    for appearance, dynamics, motion in zip(tracks["appearance"], tracks["dynamics"], tracks["motion"]):
-        x = appearance[1]
-        y = appearance[2] if kind == 6 else x
-        if kind == 5:
-            # Channel 2 can be keyed independently, including constant-width streaks.
-            y = appearance[2] if tracks["mask"] & 4 else x
-        z = appearance[3] if kind == 6 else 1
-        rotation = appearance[6] if kind != 4 else 0
-        uv = appearance[7:11] if kind == 6 else [0] * 4
-        morph = appearance[19] if kind == 6 else 0
-        keys.append([*appearance[0], x, y, z, rotation, *uv, distance / 100, gravity / 100, morph,
-                     appearance[5] if kind == 6 else 0])
-        distance += motion[2] * dynamics[1]
-        velocity += dynamics[0]
-        gravity += velocity
+    for tick, (appearance, dynamics) in enumerate(zip(tracks["appearance"], tracks["dynamics"])):
+        value = appearance + [0.0] * (20 - len(appearance))
+        x = value[1]
+        if kind == 4:
+            y = z = x
+        elif kind == 5:
+            y = value[2] if tracks["mask"] & 4 else x
+            z = value[3] if tracks["mask"] & 8 else x
+        else:
+            y, z = value[2], value[3]
+        rotation = value[4:7] if kind != 4 else [0, 0, 0]
+        uv = value[7:11] if kind == 6 else [0] * 4
+        morph = value[19] if kind == 6 else 0
+        # Gravity adds (channel 0 * elapsed ticks) to the offset on each tick.
+        fall += dynamics[0] * tick
+        keys.append([*appearance[0], x, y, z, travel, *rotation, fall / 100, *uv, morph, 0, 0, 0])
+        travel += dynamics[1]
     return keys
 
 
-def layers(payload):
+def ancestry(nodes, node):
+    """Return the nearest emitter and transform, or None for a particle child."""
+    shape = transform_node = None
+    parent = node["parent"]
+    while parent is not None:
+        ancestor = nodes[parent]
+        if ancestor["type"] in (4, 5, 6):
+            return None
+        if ancestor["type"] == 2 and shape is None:
+            shape = ancestor["emitter"]
+        if ancestor["type"] == 1:
+            transform_node = ancestor
+            break
+        parent = ancestor["parent"]
+    return shape, transform_node
+
+
+def layers(payload, skipped=None):
     for group in payload["groups"]:
         for number in group["effects"]:
             seq = payload["effects"][str(number)]
             nodes = seq["nodes"]
             for j, node in enumerate(nodes):
-                if node is None:
+                if node is None or node["type"] not in (4, 5, 6):
                     continue
+
+                def skip(reason):
+                    if skipped is not None:
+                        skipped.append(dict(effect=number, node=j, reason=reason))
+
                 kind = node["type"]
-                if kind not in (4, 5, 6):
-                    continue
                 raw = bytes.fromhex(node["raw"])
                 tracks = node["tracks"]
-                keys = animation_keys(node)
-                parent = node["parent"]
-                position = [0, 0, 0]
-                params = None
-                while parent is not None:
-                    ancestor = nodes[parent]
-                    if "position" in ancestor:
-                        position = ancestor["position"]
-                        break
-                    if params is None:
-                        params = ancestor.get("parameters")
-                    parent = ancestor["parent"]
-                model = 0
-                rect = [0, 0, 1, 1]
-                span = [1, 1]
-                frames = 1
-                alternate = rect
+                found = ancestry(nodes, node)
+                if found is None:
+                    skip("emitted by another particle")
+                    continue
+                shape, origin = found
+                motion = tracks["motion"]
+                rate = sum(m[0] + m[1] / 2 for m in motion) / len(motion)
+                duration, count = tracks["duration"], tracks["count"]
+                if rate <= 0 or not count or not duration:
+                    skip("never emits")
+                    continue
+                model, quad, frames = 0, None, 1
+                rect = alternate = [0, 0, 1, 1]
                 if kind == 6:
                     model = node["model"]
                     texture = node["texture"]
+                    if texture in DISTORTION_TEXTURES:
+                        skip("screen distortion pass")
+                        continue
                 else:
-                    shape = seq["shapes"][raw[228] if kind == 5 else raw[229]]
-                    frames = len(shape["regions"])
-                    rect = shape["regions"][0]
+                    sprite = seq["shapes"][raw[228] if kind == 5 else raw[229]]
+                    frames = len(sprite["regions"])
+                    rect = sprite["regions"][0]
                     if frames == 2:
-                        alternate = shape["regions"][1]
-                    vertices = shape["vertices"]
-                    sizes = [max(vertices[a::3]) - min(vertices[a::3]) for a in range(3)]
-                    span = [max(sizes[0], sizes[2]), sizes[1]]
-                    texture = shape["texture"]
-                yield dict(effect=number, node=j, model=model, texture=texture, frames=frames, group=group,
-                           position=position, params=params, span=span, rect=rect, alternate=alternate, keys=keys,
-                           count=tracks["count"], duration=tracks["duration"], blend=tracks["blend"],
-                           orientation=tracks["orientation"], loop=tracks["loop"], kind=kind)
+                        alternate = sprite["regions"][1]
+                    quad = list(sprite["vertices"])
+                    texture = sprite["texture"]
+                life = duration + (tracks["life_extra"] if kind != 6 else 0)
+                persistent = kind == 6 and tracks["loop"][1] > 0
+                amount = min(count, math.ceil(rate * (duration if persistent else life)))
+                try:
+                    blend = blend_mode(tracks["blend"])
+                except ValueError as error:
+                    skip(str(error))
+                    continue
+                yield dict(effect=number, node=j, kind=kind, group=group, model=model, quad=quad,
+                           texture=texture, frames=frames, rect=rect, alternate=alternate,
+                           position=origin["position"] if origin else [0, 0, 0],
+                           rotation=origin["rotation"] if origin else [0, 0, 0],
+                           emitter=shape, keys=animation_keys(node), count=amount,
+                           duration=duration, life=life, period=max(life, amount / rate),
+                           speed=motion[0][2], speed_range=motion[0][3],
+                           blend=blend, blend_bytes=tracks["blend"],
+                           billboard=tracks["billboard"] if kind == 5 else 1, axes=tracks["axes"] & 7,
+                           align=tracks["align"] if kind != 6 else 0,
+                           loop=tracks["loop"], persistent=persistent)
+
+
+def basis(rotation):
+    """Return the rows of Rz * Ry * Rx."""
+    (sx, sy, sz), (cx, cy, cz) = [[f(a) for a in rotation] for f in (math.sin, math.cos)]
+    return ((cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx),
+            (sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx),
+            (-sy, cy * sx, cy * cx))
+
+
+def scale_axes(mode, scale):
+    """Expand the emitter axis scale according to its mode (PPU 0x55ea14)."""
+    a, b, c = scale
+    return {0: (1, 1, 1), 1: (a, a, a), 2: (a, a, b), 3: (a, b, a), 4: (b, a, a), 5: (a, b, c)}.get(mode, (1, 1, 1))
 
 
 def vector(values):
     return f'Vector{len(values)}(' + ", ".join(f"{v:.8g}" for v in values) + ")"
+
+
+def shader_parameters(item):
+    """Map one layer to the uniforms of map_vfx.gdshader."""
+    values = item["emitter"]["values"] if item["emitter"] else [0, 0, 1, 1, 1] + [0] * 8
+    mode = item["emitter"]["scale_mode"] if item["emitter"] else 0
+    return dict(
+        region=vector(item["rect"]), alternate=vector(item["alternate"]), frames=item["frames"],
+        row=item["row"], duration=item["duration"], lifetime=item["life"], period=item["period"],
+        amount=item["count"], speed=vector([item["speed"] / 100, item["speed_range"] / 100]),
+        radius=vector([values[0] / 100, values[1] / 100]),
+        scale_axes=vector(scale_axes(mode, values[2:5])),
+        angle_offset=vector(values[5:7]), angle_range=vector(values[7:9]),
+        heading_offset=vector(values[9:11]), heading_range=vector(values[11:13]),
+        direction_mode=item["emitter"]["direction_mode"] if item["emitter"] else 3,
+        billboard=item["billboard"], align=item["align"], axes=item["axes"],
+        is_mesh=str(item["kind"] == 6).lower(), morph=str(item["morph"]).lower(),
+        sky=str(item["kind"] == 4).lower(), persistent=str(item["persistent"]).lower(),
+        loop_range=vector([min(v, item["duration"]) for v in item["loop"]]))
+
+
+def bounds(item, keys):
+    """Return a conservative half extent in metres around the emitter."""
+    values = item["emitter"]["values"] if item["emitter"] else [0] * 13
+    mode = item["emitter"]["scale_mode"] if item["emitter"] else 0
+    reach = (values[0] + values[1]) / 100 * max(1, *map(abs, scale_axes(mode, values[2:5])))
+    travel = max(abs(k[7]) for k in keys) * (abs(item["speed"]) + abs(item["speed_range"])) / 100
+    fall = max(abs(k[11]) for k in keys)
+    size = max(map(abs, item["quad"])) / 100 if item["quad"] else 8
+    scale = max(abs(v) for k in keys for v in k[4:7])
+    return reach + travel + fall + size * scale * 1.5
 
 
 def convert(source, stage, godot):
@@ -303,28 +422,37 @@ def convert(source, stage, godot):
     target = stage / destination
     target.mkdir(parents=True, exist_ok=True)
     (stage / "project.godot").write_text("config_version=5\n")
-    items = list(layers(payload))
-    rows, textures = [], sorted({item["texture"] for item in items})
+    skipped = []
+    items = list(layers(payload, skipped))
+    rows, textures, quads = [], sorted({item["texture"] for item in items}), []
     for item in items:
         keys = item.pop("keys")
         if keys not in rows:
             rows.append(keys)
         item["row"] = rows.index(keys)
+        item["morph"] = str(item["model"]) in payload["morph_pairs"]
+        if item["quad"] is not None:
+            if item["quad"] not in quads:
+                quads.append(item["quad"])
+            item["mesh"] = f"quad_{quads.index(item['quad'])}"
+        else:
+            item["mesh"] = f"mesh_{item['model']}"
     # Godot Image.set_pixel truncates when writing RGBAH. Round to nearest first.
-    half = struct.Struct(">12e")
+    half = struct.Struct(">16e")
     for row in rows:
         for key in row:
             key[4:] = half.unpack(half.pack(*key[4:]))
     models = sorted({item["model"] for item in items} - {0})
-    job = dict(rows=rows, textures=textures, models=payload["models"], used_models=list(map(str, models)),
-               morph_pairs=payload["morph_pairs"], destination=f"res://{destination.as_posix()}/",
+    job = dict(rows=rows, textures=textures, quads=quads, models=payload["models"],
+               used_models=list(map(str, models)), morph_pairs=payload["morph_pairs"],
+               destination=f"res://{destination.as_posix()}/",
                width=max(map(len, rows)), source=str(source.resolve()))
     (stage / "job.json").write_text(json.dumps(job, allow_nan=False))
     subprocess.run([godot, "--headless", "--path", stage, "--log-file", stage / "bake.log", "--script", HERE / "bake_map_vfx.gd"],
                    check=True, timeout=90)
     header = ["[gd_scene format=3]"]
     body = ['[node name="MapEffects" type="Node3D"]']
-    resources = ['[sub_resource type="QuadMesh" id="quad"]', 'size = Vector2(1, 1)']
+    resources = []
 
     def external(name, kind, extension="res"):
         filename = f"{name}.{extension}"
@@ -333,14 +461,21 @@ def convert(source, stage, godot):
         header.append(f'[ext_resource type="{kind}" path="res://{destination.as_posix()}/{filename}" id="{name}"]')
 
     shader = (HERE.parents[1] / "godot/utility/map_vfx.gdshader").read_text()
-    for mode in ("mix", "add"):
-        (target / f"{mode}.gdshader").write_text(shader.replace("blend_mix", f"blend_{mode}"))
-        external(mode, "Shader", "gdshader")
+    # Alpha blended matter receives the scene lighting. Additive glows and the sky stay emissive.
+    for item in items:
+        item["lit"] = item["blend"] == "mix" and item["kind"] != 4
+        item["shader"] = "lit" if item["lit"] else item["blend"]
+    for name in sorted({item["shader"] for item in items}):
+        code = shader.replace("blend_mix", "blend_add" if name == "add" else "blend_mix")
+        if name == "lit":
+            code = code.replace("unshaded, ", "specular_disabled, ").replace("shadows_disabled, ", "")
+        (target / f"{name}.gdshader").write_text(code)
+        external(name, "Shader", "gdshader")
     external("tracks", "Texture2D")
     for key in textures:
         external(f"texture_{key}", "Texture2D")
-    for key in models:
-        external(f"mesh_{key}", "ArrayMesh")
+    for name in sorted({item["mesh"] for item in items}):
+        external(name, "ArrayMesh")
     materials, batches = {}, set()
     seen = set()
     for group in payload["groups"]:
@@ -352,52 +487,44 @@ def convert(source, stage, godot):
                          f'metadata/center_cm = {vector(group["center"])}',
                          f'metadata/extent_cm = {vector(group["extent"])}'])
     for item in items:
-        effect, key, model = item["effect"], item["texture"], item["model"]
-        count = item["count"]
-        emitter = item["params"] or [0] * 12
-        radius, length = emitter[:2]
-        spread = [v / 100 for v in (radius, radius, length)]
-        mode = "add" if item["blend"][0] == 1 else "mix"
-        params = dict(atlas=f'ExtResource("texture_{key}")', tracks='ExtResource("tracks")',
-                      region=vector(item["rect"]), alternate=vector(item["alternate"]),
-                      span=vector([v / 100 for v in item["span"]]),
-                      spread=vector(spread), axes=vector(emitter[2:5]),
-                      angles=vector(emitter[5:8]), arc=vector(emitter[8:11]),
-                      pitch_range=emitter[11], amount=count, model=model,
-                      morph=str(str(model) in payload["morph_pairs"]).lower(),
-                      duration=item["duration"], frames=item["frames"], row=item["row"],
-                      sky=str(item["kind"] == 4).lower(), sky_depth=item["position"][2] / 100 if item["kind"] == 4 else 0,
-                      horizontal=str(item["orientation"] == 0).lower())
-        signature = (mode, *params.values())
+        effect, count = item["effect"], item["count"]
+        params = dict(atlas=f'ExtResource("texture_{item["texture"]}")', tracks='ExtResource("tracks")',
+                      seed=effect * 256 + item["node"], **shader_parameters(item))
+        signature = (item["shader"], *params.values())
         if signature not in materials:
             name = f"material_{len(materials)}"
             materials[signature] = name
             resources.extend([f'[sub_resource type="ShaderMaterial" id="{name}"]',
-                              f'shader = ExtResource("{mode}")'])
+                              f'shader = ExtResource("{item["shader"]}")'])
             resources.extend(f"shader_parameter/{k} = {v}" for k, v in params.items())
-        batch = f"batch_{model}_{count}"
+        batch = f"batch_{item['mesh']}_{count}"
         if batch not in batches:
             batches.add(batch)
-            mesh = f'ExtResource("mesh_{model}")' if model else 'SubResource("quad")'
             buffer = ", ".join(["1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0"] * count)
             resources.extend([f'[sub_resource type="MultiMesh" id="{batch}"]',
-                              'transform_format = 1', f'mesh = {mesh}', f'instance_count = {count}',
-                              f'buffer = PackedFloat32Array({buffer})'])
-        pos = [v / 100 for v in item["position"]]
+                              'transform_format = 1', f'mesh = ExtResource("{item["mesh"]}")',
+                              f'instance_count = {count}', f'buffer = PackedFloat32Array({buffer})'])
+        origin = [v / 100 for v in item["position"]]
+        rows_ = basis(item["rotation"])
+        extent = bounds(item, rows[item["row"]])
         if item["kind"] == 4:
-            pos = [v / 100 for v in item["group"]["center"]]
-        margin = max(spread) * max(emitter[2:5]) + max(
-            abs(k[12]) + abs(k[13]) + max(item["span"]) * max(abs(k[4]), abs(k[5])) / 100
-            for k in rows[item["row"]])
-        if item["kind"] == 4:
-            margin = sum(v ** 2 for v in item["group"]["extent"]) ** 0.5 / 100
+            extent = sum(v ** 2 for v in item["group"]["extent"]) ** 0.5 / 100
+            origin = [v / 100 for v in item["group"]["center"]]
+        flat = [v for r in rows_ for v in r] + origin
         body.extend([f'[node name="Layer{item["node"]}" type="MultiMeshInstance3D" parent="Effect{effect}"]',
-                     f'position = {vector(pos)}', 'cast_shadow = 0', f'extra_cull_margin = {margin}',
-                     f'metadata/sqb_blend = {vector(item["blend"])}',
-                     f'metadata/sqb_loop = {vector(item["loop"])}',
+                     'transform = Transform3D(' + ", ".join(f"{v:.8g}" for v in flat) + ")",
+                     'cast_shadow = 0',
+                     # Moving particles sample the light probes instead of a lightmap.
+                     *(['gi_mode = 2'] if item["lit"] else []),
+                     f'custom_aabb = AABB({-extent:.6g}, {-extent:.6g}, {-extent:.6g}, '
+                     f'{2 * extent:.6g}, {2 * extent:.6g}, {2 * extent:.6g})',
+                     f'metadata/sqb_blend = {vector(item["blend_bytes"])}',
                      f'material_override = SubResource("{materials[signature]}")',
                      f'multimesh = SubResource("{batch}")'])
     (target / "effects.tscn").write_text("\n".join(header + resources + body) + "\n")
+    (source / "skipped.json").write_text(json.dumps(skipped, indent=2) + "\n")
+    for item in skipped:
+        print("Skipped effect {effect} node {node}: {reason}".format(**item))
 
 
 def integrate_scene(scene, profile, parent):
@@ -436,7 +563,14 @@ def run(profile, root, out, godot, project=None, scene_path=None, parent=None, p
     with tempfile.TemporaryDirectory() as folder:
         stage = Path(folder)
         convert(out, stage, godot)
-        shutil.copytree(stage / profile.target, project / profile.target, dirs_exist_ok=True)
+        installed = project / profile.target
+        built = stage / profile.target
+        for old in installed.glob("*") if installed.is_dir() else []:
+            # Godot owns the .uid sidecars of the files that are still generated.
+            if old.suffix in (".res", ".gdshader", ".tscn") and not (built / old.name).exists():
+                old.unlink()
+                old.with_name(old.name + ".uid").unlink(missing_ok=True)
+        shutil.copytree(built, installed, dirs_exist_ok=True)
     if scene_path and original != updated:
         path.write_text(updated)
 

@@ -1,11 +1,13 @@
 """Castle VFX extraction and scene integration checks."""
 
 import json
+import math
 import tempfile
 import unittest
 from pathlib import Path
 
 from tools.conversion.map513_vfx import extract, integrate, layers, placements, slots
+from tools.conversion.map_vfx import basis, blend_mode
 
 ROOT = Path("game_files")
 
@@ -20,6 +22,12 @@ class SceneTest(unittest.TestCase):
         self.assertEqual(updated.count('parent="Map513" instance=ExtResource("map_vfx")'), 1)
         with self.assertRaises(ValueError):
             integrate("")
+
+    def test_blend_modes(self):
+        self.assertEqual([blend_mode([m, 0, 0]) for m in (0, 3, 4)], ["mix", "mix", "add"])
+        self.assertEqual(blend_mode([2, 2, 1]), "add")
+        with self.assertRaises(ValueError):
+            blend_mode([5, 0, 0])
 
     def test_bad_input(self):
         with self.assertRaises(ValueError):
@@ -40,25 +48,34 @@ class CastleTest(unittest.TestCase):
             self.assertEqual(len(payload["models"]), 12)
             self.assertEqual(payload["effects"]["1782"]["texture_slots"], {"1": 3, "3": 17, "4": 202})
             self.assertEqual(payload["groups"][2]["effects"], [1782, 1827, 1828, 1831])
-            items = list(layers(payload))
-            self.assertEqual(len(items), 174)
-            self.assertEqual(sum(layer["count"] for layer in items), 925)
+            skipped = []
+            items = list(layers(payload, skipped))
+            self.assertEqual(len(items), 170)
+            self.assertEqual(sum(layer["count"] for layer in items), 805)
+            self.assertEqual(sorted(s["reason"] for s in skipped),
+                             ["emitted by another particle"] * 3 + ["screen distortion pass"])
             for layer in items:
                 self.assertTrue((out / f'{layer["texture"]}.png').is_file())
                 self.assertEqual(len(layer["keys"]), layer["duration"] + 1)
                 self.assertGreater(max(k[3] for k in layer["keys"]), 0)
             flames = [a for a in items if a["texture"] == 17 and a["duration"] == 24]
             self.assertEqual(len(flames), 11)
-            self.assertEqual(flames[0]["position"], [-6768, 485, -7955])
-            self.assertEqual(flames[0]["keys"][12][:4], [254, 254, 254, 255])
-            self.assertEqual(flames[0]["frames"], 32)
-            # The flame has two linear scale channels and a sampled rotation.
-            self.assertAlmostEqual(flames[0]["keys"][12][4], 2.6875, places=5)
-            self.assertAlmostEqual(flames[0]["keys"][12][5], 4.25, places=5)
-            self.assertEqual(flames[0]["keys"][12][7], 0.351806640625)
-            streak = next(a for a in items if a["texture"] == 1380)
-            self.assertAlmostEqual(streak["keys"][25][4], 0.8)
-            self.assertEqual(streak["keys"][25][5], 10)
+            flame = flames[0]
+            self.assertEqual(flame["position"], [-6768, 485, -7955])
+            self.assertEqual(flame["keys"][12][:4], [254, 254, 254, 255])
+            self.assertEqual((flame["frames"], flame["billboard"], flame["axes"]), (32, 1, 2))
+            self.assertEqual((flame["speed"], flame["speed_range"]), (2, 1))
+            # Two linear scale channels, a constant yaw and a sampled roll.
+            self.assertAlmostEqual(flame["keys"][12][4], 2.6875, places=5)
+            self.assertAlmostEqual(flame["keys"][12][5], 4.25, places=5)
+            self.assertAlmostEqual(flame["keys"][12][9], math.pi / 2, places=5)
+            self.assertEqual(flame["keys"][12][10], 0.351806640625)
+            # The torch transform points the emitter forward axis up.
+            self.assertAlmostEqual(basis(flame["rotation"])[1][2], 1, places=5)
+            # Drips fall from the ceiling to the water before they expire.
+            drip = next(a for a in items if a["texture"] == 1380)
+            self.assertEqual((drip["billboard"], drip["align"]), (3, 2))
+            self.assertLess(drip["keys"][-1][11], -11.5)
             # Changing the extracted controller changes the conversion directly.
             node = payload["effects"]["1782"]["nodes"][7]
             node["tracks"]["appearance"][12][1] = 9.5

@@ -13,14 +13,19 @@ func _initialize() -> void:
 			total += layer.multimesh.instance_count
 			assert(layer.multimesh.mesh and layer.material_override.get_shader_parameter("atlas"))
 			assert(layer.multimesh.get_instance_transform(0).basis == Basis.IDENTITY)
-	assert(effects.get_child_count() == 12 and layers == 174 and total == 925)
+	assert(effects.get_child_count() == 12 and layers == 170 and total == 805)
 	var flame := effects.get_node("Effect1782/Layer7") as MultiMeshInstance3D
 	var material := flame.material_override as ShaderMaterial
 	var row: int = material.get_shader_parameter("row")
 	var tracks: Texture2D = material.get_shader_parameter("tracks")
-	var sample := tracks.get_image().get_pixel(12, row * 4 + 1)
-	print("Sample ", sample, " row ", row, " format ", tracks.get_image().get_format())
-	assert(sample.r == 2.6875 and sample.g == 4.25 and sample.a == 0.351806640625)
+	var image := tracks.get_image()
+	var scale := image.get_pixel(12, row * 5 + 1)
+	var angle := image.get_pixel(12, row * 5 + 2)
+	print("Sample ", scale, angle, " row ", row, " format ", image.get_format())
+	assert(scale.r == 2.6875 and scale.g == 4.25)
+	assert(is_equal_approx(angle.b, 0.351806640625))
+	# The torch emitter forward axis points up.
+	assert(flame.basis.z.is_equal_approx(Vector3.UP))
 	print(effects.get_child_count(), " effects, ", layers, " layers, ", total, " instances")
 	castle.free()
 	quit(0)

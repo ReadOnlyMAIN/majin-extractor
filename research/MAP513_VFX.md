@@ -25,34 +25,59 @@ slots. For example, 1782 uses slots 1, 3 and 4 for textures 3, 17 and 202.
 VTG GOB records use 24-byte vertices and either triangles or strips.
 The non-degenerate face count is checked against every model header.
 
-Type 4, 5 and 6 records store two big-endian shorts at 0x58 and 0x5a.
-We use them as instance count and duration. Motion and dynamics controllers
-are at 0x8c and 0xbc. The appearance controller is at 0x118, 0x138 or
-0x15c respectively. The two masks 16 and 12 bytes before each controller
-select active and sampled channels. Active unsampled channels have a
-float32 base and increment. Sampled channels use half floats and packed
-RGBA8, aligned to words. All 522 controllers pass mask and stride checks.
+Type 4, 5 and 6 records store two big-endian shorts at 0x58 and 0x5a: the
+maximum number of live particles and their duration. Motion and dynamics
+controllers are at 0x8c and 0xbc. The appearance controller is at 0x118,
+0x138 or 0x15c respectively. The two masks 16 and 12 bytes before each
+controller select active and sampled channels. Active unsampled channels
+have a float32 base and increment. Sampled channels use half floats and
+packed RGBA8, aligned to words.
 
-For 1782 node 7 the appearance masks are 0x47 and 0x41. Frame 12 yields
-scale (2.6875, 4.25) and rotation 0.351806640625. For 1828 node 3 the
-width stays at 0.8 while the height reaches 10 at frame 25.
-The Godot conversion stores four RGBAH texels per tick column and layer
-group, shared between identical tracks. The spatial shader animates
-MultiMesh instances without a per-frame script.
+## Runtime semantics read from the executable
+
+Addresses belong to the examined disc build of `EBOOT.elf`.
+
+| PPU address | Behaviour |
+| --- | --- |
+| 0x56046c | Emission accumulates `rate + random * range` per tick, capped by the node count |
+| 0x55fa88 | Speed is `base + random * range`. Lifetime is duration plus 0..byte 66 |
+| 0x562a58 | Position adds `direction * speed * channel 1`. Gravity adds `channel 0 * elapsed ticks` |
+| 0x565fdc | Byte 18 selects alpha (0, 3), additive (4), opaque (1) or custom (2) blending |
+| 0x55d474 | A type 2 node is a 13 channel controller at +20 |
+| 0x55e61c | Spawn radius, centred pitch and yaw, axis scale and direction mode |
+| 0x57631c | Byte 231 masks the X, Y and Z particle rotations |
+| 0x5751e0 | Controller evaluation |
+
+Motion channels are rate, rate range, speed and speed range. Dynamics channel 0
+is gravity and channel 1 a speed multiplier, not drag. Appearance channels are
+RGBA, scale X, Y, Z and Euler X, Y, Z. Scale applies after rotation. Sprite
+corners come from the shape and keep their pivot and plane. Byte 229 selects a
+world (0), camera (1) or vertical axis (3) billboard. A type 1 node stores the
+position and Euler rotation of the emitter, whose forward axis is +Z.
+
+The torch flame illustrates these rules: its quad lies in the YZ plane, a
+quarter turn yaw brings it to the camera, and its sampled roll is masked out.
+
+The converter bakes five RGBAH texels per tick and a stateless MultiMesh
+shader replays them without a per-frame script.
+
+Alpha blended layers receive the Godot scene lights and light probes, with a
+viewer facing normal. Additive and sky layers stay unshaded. This is a choice
+for integration in a relit scene, not behaviour read from the executable.
 
 ## Interpretation limits
 
-The original runtime has not been reproduced. The conversion assumes the
-same 30 ticks/s as the loading effect. It interprets the first dynamics
-channel as acceleration and the second as a speed multiplier. Emission
-direction, random distribution, start phase, camera-relative sky particles,
-mesh UV operations, the fish morph pair and the mesh 113 texture binding
-remain approximate. The shader maps blend byte 1 to additive and other
-values to alpha blending. It loops over the decoded duration. The original
-loop fields, LPT bounds and blend bytes remain available as metadata.
-Area activation, type 17 control logic and the original distortion pass
-are not simulated. Instance count is a conversion choice, not a measured
-simultaneous particle count in the PS3 runtime.
+The semantics above come from static reading of the code, checked against the
+reference capture. They have not been compared with a running emulator.
+
+- Inferred: 30 ticks per second, the spherical axis order, the velocity
+  alignment of byte 86, flipbooks spread over the lifetime, persistent looping
+  for type 6 meshes and the sky distance scale.
+- Not converted: particles emitted by other particles (three nodes), the
+  screen distortion mesh (texture 1008), bounce and collision, dynamics
+  channels 2 to 7, type 17 logic, area activation and soft particles.
+- The random generator differs, so individual particles do not match.
+- Only map513 has been exercised. Skipped nodes are listed in `skipped.json`.
 
 ## Shared map pipeline
 

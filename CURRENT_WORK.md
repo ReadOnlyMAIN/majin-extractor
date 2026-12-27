@@ -1,3 +1,13 @@
+# Reprise — VFX de map (2026-12-27)
+
+La conversion des VFX (`tools/conversion/map_vfx.py`, `godot/utility/map_vfx.gdshader`)
+suit désormais la sémantique lue dans l'EBOOT : émission, vitesse, gravité,
+blend, forme d'émetteur, orientation. Détails et limites :
+[MAP513_VFX.md](research/MAP513_VFX.md). Export installé dans `majin-godot`.
+
+Restent ouverts : sous-émetteurs, distorsion écran, collisions, canaux
+dynamiques 2 à 7, validation sur une deuxième map, comparaison en jeu.
+
 # Reprise — animations génériques et IK (2026-10-27)
 
 ## Noms d’animation chr1 — hypothèse réfutée le 2026-10-28
