@@ -361,6 +361,7 @@ def _write_standard_material(
     specular: float,
     diffuse: list[float],
     use_vertex_color: bool,
+    name: str = "",
 ) -> None:
     """Write a native Godot 4 PBR material for a simple DDM pipeline."""
     texture_properties = {
@@ -387,6 +388,9 @@ def _write_standard_material(
         for resource_path, resource_id in resources
     )
     lines.extend(["", "[resource]"])
+    if name:
+        # Texture packs find surfaces by the source material name.
+        lines.append(f"resource_name = {json.dumps(name)}")
     lines.extend(
         f'{property_name} = ExtResource("{resource_id}")'
         for property_name, resource_id in texture_ids.items()
@@ -753,6 +757,8 @@ def write_godot_material_assets(
     spring_bone_collisions: list[dict] | None = None,
     spring_collision_source: dict | None = None,
     cloth_surfaces: list[dict] | None = None,
+    map_geometry: bool = False,
+    roughness: float | None = None,
 ) -> dict:
     """Write the Godot shader, external PNGs, and their material bindings.
 
@@ -845,12 +851,16 @@ def write_godot_material_assets(
             switches["use_specular_mask"] = True
         estimate = material.get("pbr_estimate") or {}
         scalars = {
-            "roughness": float(estimate.get("roughness", 1.0)),
+            "roughness": float(estimate.get("roughness", 1.0) if roughness is None
+                               else roughness),
             "specular": float(estimate.get("specular", 0.5)),
         }
         diffuse = list(estimate.get("diffuse") or [1.0, 1.0, 1.0])[:3]
         while len(diffuse) < 3:
             diffuse.append(1.0)
+        if map_geometry and "base_texture" in uniforms:
+            # The repeated map shader template (often 1,1,0) is not a tint.
+            diffuse = [1.0, 1.0, 1.0]
         colors = {"albedo_modulate": [*map(float, diffuse), 1.0]}
         vectors = {}
         if switches["use_detail"]:
@@ -937,6 +947,7 @@ def write_godot_material_assets(
                 scalars["specular"],
                 diffuse,
                 use_vertex_color=True,
+                name=material.get("name", f'material_{material["index"]}'),
             )
         material_resources.append(resource_path.relative_to(out_dir).as_posix())
         selected_shader = (

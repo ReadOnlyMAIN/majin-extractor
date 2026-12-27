@@ -414,6 +414,8 @@ def analyze_file(
             radius=getattr(args, "blend_radius", DEFAULT_BLEND_RADIUS),
             detail_folds=detail_folds,
             asset_kind="instance" if is_instance_asset else "model",
+            map_geometry=is_map,
+            roughness=getattr(args, "roughness", None),
         )
 
     for part in mesh_parts:
