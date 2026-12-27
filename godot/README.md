@@ -10,7 +10,7 @@ resources can reference a stable path.
 | `majin_multitexture_cutout.gdshader`, `majin_multitexture_alpha.gdshader` | The same custom features with the decoded alpha-scissor or alpha-blend mode. Cutout materials retain their utility, normal and reflection inputs. |
 | `majin_foliage.gdshader` | Albedo-only double-sided cutout foliage with corrected back-face normals. |
 | `majin_material_common.gdshaderinc` | Shared reconstructed lighting, normal and detail-layer implementation. |
-| `assign_materials.gd` | Universal `EditorScenePostImport` script: assigns generated materials on every model and reconnects IK when character target bones are present. |
+| `assign_materials.gd` | Universal `EditorScenePostImport` script: assigns generated materials on every model and reconnects IK when character target bones are present; sets character meshes to Dynamic GI so that LightmapGI probes light them. |
 
 The ordinary opaque and alpha-blend families are emitted as native
 `StandardMaterial3D` resources. The decoded double-sided alpha-scissor foliage

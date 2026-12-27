@@ -46,9 +46,19 @@ func _post_import(scene: Node) -> Object:
 	_setup_spring_bones(scene)
 	_setup_tentacles(scene)
 	_setup_chr300_effects(scene)
+	if get_source_file().contains("/chara/"):
+		_use_dynamic_gi(scene)
 	if _asset_kind == "instance":
 		_extract_instance_mesh(scene, assignments)
 	return scene
+
+## Characters move: LightmapGI only lights them through its probes in Dynamic mode.
+func _use_dynamic_gi(node: Node) -> void:
+	if node is GeometryInstance3D and node.gi_mode != GeometryInstance3D.GI_MODE_DISABLED:
+		node.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+	for child in node.get_children():
+		_use_dynamic_gi(child)
+
 
 func _setup_chr300_effects(scene: Node) -> void:
 	if get_source_file().get_file() != "chr300.glb":
