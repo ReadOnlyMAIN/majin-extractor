@@ -20,7 +20,6 @@ class MapProfile:
     number: int
     shared_banks: tuple[str, ...] = ("common", "sky999")
     mesh_slots: dict[tuple[int, int], int] = field(default_factory=dict)
-    texture_slots: dict[int, int] = field(default_factory=dict)
     morph_pairs: dict[int, int] = field(default_factory=dict)
 
     @property
@@ -158,8 +157,11 @@ def extract(root, out, profile):
                     raw = bytes.fromhex(node["raw"])
                     mesh_slot = profile.mesh_slots.get((number, raw[228]), raw[228])
                     model = mesh_slots[str(mesh_slot)]
-                    texture_slot = profile.texture_slots.get(model, raw[238])
-                    node.update(model=model, texture=texture_slots[str(texture_slot)])
+                    # Slots 16 to 30 name engine render targets (PPU 0x569e7c): the mesh
+                    # samples the screen and only distorts it.
+                    screen = 16 <= raw[238] <= 30
+                    node.update(model=model, screen=screen,
+                                texture=None if screen else texture_slots[str(raw[238])])
                 if node["type"] == 1:
                     node.update(transform(bytes.fromhex(node["raw"])))
                 if node["type"] == 2:
@@ -228,6 +230,22 @@ def emitter(seq, node):
     return {"values": values, "scale_mode": raw[16], "direction_mode": raw[17]}
 
 
+def spawn(raw, pool, kind):
+    """Read the values a type 5 particle draws at birth (PPU 0x55cd80, 0x581838).
+
+    The random scale is added to the scale tracks, the random Euler angles to the
+    rotation tracks. Types 4 and 6 use other layouts that are not converted.
+    """
+    values = controller(raw, pool, 0x108, 0)[0] if kind == 5 else []
+    values = list(values[:6]) + [0.0] * (6 - len(values[:6]))
+    return dict(scale=values[:3], rotation=values[3:] if raw[3] else [0.0] * 3,
+                # Axis combination of the scale tracks and order against the rotation.
+                scale_mode=raw[233] if kind == 5 else None,
+                scale_first=kind != 5 or not raw[234],
+                flip=raw[239] & 7 if kind == 5 else 0,
+                uv_flip=raw[240] & 3 if kind == 5 else 0)
+
+
 def track(seq, node):
     raw = bytes.fromhex(node["raw"])
     pool = bytes.fromhex(seq["pool_hex"])
@@ -237,10 +255,11 @@ def track(seq, node):
     appearance = controller(raw, pool, offset, duration, True)
     dynamics = controller(raw, pool, 0xbc, duration)
     motion = controller(raw, pool, 0x8c, duration)
-    return dict(count=count, duration=duration, appearance=appearance, dynamics=dynamics,
+    return dict(spawn=spawn(raw, pool, kind), count=count, duration=duration,
+                appearance=appearance, dynamics=dynamics,
                 motion=motion, mask=struct.unpack_from(">I", raw, offset - 16)[0],
                 blend=list(raw[18:21]), billboard=raw[229], axes=raw[231], align=raw[86],
-                life_extra=raw[66], loop=struct.unpack_from(">2H", raw, 96))
+                life_extra=raw[66], priority=raw[23], loop=struct.unpack_from(">2H", raw, 96))
 
 
 def blend_mode(blend):
@@ -272,8 +291,7 @@ def animation_keys(node):
         if kind == 4:
             y = z = x
         elif kind == 5:
-            y = value[2] if tracks["mask"] & 4 else x
-            z = value[3] if tracks["mask"] & 8 else x
+            x, y, z = scale_axes(tracks["spawn"]["scale_mode"], value[1:4])
         else:
             y, z = value[2], value[3]
         rotation = value[4:7] if kind != 4 else [0, 0, 0]
@@ -335,7 +353,7 @@ def layers(payload, skipped=None):
                 if kind == 6:
                     model = node["model"]
                     texture = node["texture"]
-                    if texture in DISTORTION_TEXTURES:
+                    if node["screen"] or texture in DISTORTION_TEXTURES:
                         skip("screen distortion pass")
                         continue
                 else:
@@ -361,10 +379,10 @@ def layers(payload, skipped=None):
                            emitter=shape, keys=animation_keys(node), count=amount,
                            duration=duration, life=life, period=max(life, amount / rate),
                            speed=motion[0][2], speed_range=motion[0][3],
-                           blend=blend, blend_bytes=tracks["blend"],
+                           blend=blend, priority=tracks["priority"], blend_bytes=tracks["blend"],
                            billboard=tracks["billboard"] if kind == 5 else 1, axes=tracks["axes"] & 7,
                            align=tracks["align"] if kind != 6 else 0,
-                           loop=tracks["loop"], persistent=persistent)
+                           loop=tracks["loop"], persistent=persistent, spawn=tracks["spawn"])
 
 
 def basis(rotation):
@@ -399,6 +417,9 @@ def shader_parameters(item):
         heading_offset=vector(values[9:11]), heading_range=vector(values[11:13]),
         direction_mode=item["emitter"]["direction_mode"] if item["emitter"] else 3,
         billboard=item["billboard"], align=item["align"], axes=item["axes"],
+        scale_random=vector(item["spawn"]["scale"]), rotation_random=vector(item["spawn"]["rotation"]),
+        flip=item["spawn"]["flip"], uv_flip=item["spawn"]["uv_flip"],
+        scale_first=str(item["spawn"]["scale_first"]).lower(),
         is_mesh=str(item["kind"] == 6).lower(), morph=str(item["morph"]).lower(),
         sky=str(item["kind"] == 4).lower(), persistent=str(item["persistent"]).lower(),
         loop_range=vector([min(v, item["duration"]) for v in item["loop"]]))
@@ -412,7 +433,7 @@ def bounds(item, keys):
     travel = max(abs(k[7]) for k in keys) * (abs(item["speed"]) + abs(item["speed_range"])) / 100
     fall = max(abs(k[11]) for k in keys)
     size = max(map(abs, item["quad"])) / 100 if item["quad"] else 8
-    scale = max(abs(v) for k in keys for v in k[4:7])
+    scale = max(abs(v) for k in keys for v in k[4:7]) + max(map(abs, item["spawn"]["scale"]))
     return reach + travel + fall + size * scale * 1.5
 
 
@@ -461,12 +482,18 @@ def convert(source, stage, godot):
         header.append(f'[ext_resource type="{kind}" path="res://{destination.as_posix()}/{filename}" id="{name}"]')
 
     shader = (HERE.parents[1] / "godot/utility/map_vfx.gdshader").read_text()
-    # Alpha blended matter receives the scene lighting. Additive glows and the sky stay emissive.
+    # Alpha blended matter receives the scene lighting. A sequence with additive glows is a
+    # light source (fire), so all of its layers stay emissive, like the sky.
+    glowing = {item["effect"] for item in items if item["blend"] == "add"}
     for item in items:
-        item["lit"] = item["blend"] == "mix" and item["kind"] != 4
+        item["lit"] = item["blend"] == "mix" and item["kind"] != 4 and item["effect"] not in glowing
         item["shader"] = "lit" if item["lit"] else item["blend"]
     for name in sorted({item["shader"] for item in items}):
         code = shader.replace("blend_mix", "blend_add" if name == "add" else "blend_mix")
+        if name == "add":
+            code = code.replace("const bool ADDITIVE = false;", "const bool ADDITIVE = true;")
+            # Fog would tint the whole quad of an additive sprite, not only its light.
+            code = code.replace("unshaded, ", "unshaded, fog_disabled, ")
         if name == "lit":
             code = code.replace("unshaded, ", "specular_disabled, ").replace("shadows_disabled, ", "")
         (target / f"{name}.gdshader").write_text(code)
@@ -490,12 +517,14 @@ def convert(source, stage, godot):
         effect, count = item["effect"], item["count"]
         params = dict(atlas=f'ExtResource("texture_{item["texture"]}")', tracks='ExtResource("tracks")',
                       seed=effect * 256 + item["node"], **shader_parameters(item))
-        signature = (item["shader"], *params.values())
+        signature = (item["shader"], item["priority"], *params.values())
         if signature not in materials:
             name = f"material_{len(materials)}"
             materials[signature] = name
             resources.extend([f'[sub_resource type="ShaderMaterial" id="{name}"]',
-                              f'shader = ExtResource("{item["shader"]}")'])
+                              f'shader = ExtResource("{item["shader"]}")',
+                              # The SQB draw pass orders the layers of one sequence (PPU 0x5785f8).
+                              f'render_priority = {item["priority"]}'])
             resources.extend(f"shader_parameter/{k} = {v}" for k, v in params.items())
         batch = f"batch_{item['mesh']}_{count}"
         if batch not in batches:

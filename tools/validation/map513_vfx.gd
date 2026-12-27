@@ -13,7 +13,7 @@ func _initialize() -> void:
 			total += layer.multimesh.instance_count
 			assert(layer.multimesh.mesh and layer.material_override.get_shader_parameter("atlas"))
 			assert(layer.multimesh.get_instance_transform(0).basis == Basis.IDENTITY)
-	assert(effects.get_child_count() == 12 and layers == 170 and total == 805)
+	assert(effects.get_child_count() == 12 and layers == 159 and total == 794)
 	var flame := effects.get_node("Effect1782/Layer7") as MultiMeshInstance3D
 	var material := flame.material_override as ShaderMaterial
 	var row: int = material.get_shader_parameter("row")

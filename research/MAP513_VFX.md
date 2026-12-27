@@ -46,14 +46,46 @@ Addresses belong to the examined disc build of `EBOOT.elf`.
 | 0x55d474 | A type 2 node is a 13 channel controller at +20 |
 | 0x55e61c | Spawn radius, centred pitch and yaw, axis scale and direction mode |
 | 0x57631c | Byte 231 masks the X, Y and Z particle rotations |
+| 0x577e14 | Byte 229 orientation, also used by meshes (0x57abf0): 0 world, 1 camera, 2 and 3 axis locked, 5 unread |
 | 0x5751e0 | Controller evaluation |
 
 Motion channels are rate, rate range, speed and speed range. Dynamics channel 0
 is gravity and channel 1 a speed multiplier, not drag. Appearance channels are
-RGBA, scale X, Y, Z and Euler X, Y, Z. Scale applies after rotation. Sprite
+RGBA, scale X, Y, Z and Euler X, Y, Z. Mesh scale applies before rotation. Sprite
 corners come from the shape and keep their pivot and plane. Byte 229 selects a
 world (0), camera (1) or vertical axis (3) billboard. A type 1 node stores the
 position and Euler rotation of the emitter, whose forward axis is +Z.
+
+Mesh 113 hangs over every torch. Its first texture slot is 16, which is not a
+sequence texture: 0x569e7c resolves 16 to 30 to engine render targets. It is a
+camera facing heat haze that samples the screen, and channel 20 (-0.02 to
+-0.007) is presumably its strength. An earlier version drew the ember texture
+on it, which showed large sparks orbiting the flame. Mesh orientation modes 4
+and 5 (fish, drips and part of the water) are not converted.
+
+## Sprite vertices and birth values
+
+Code around these addresses uses the TOC `0xe88f18`, not the one of the
+loader code.
+
+| PPU address | Behaviour |
+| --- | --- |
+| 0x57dd68 | Draws the type 5 sprites. The quad arrives built in world space |
+| 0x5811c4 | Builds five vertices per sprite (four corners and a centre fan) |
+| 0x581844, 0x58359c to 0x583634 | Byte 233 combines the scale tracks with the birth scale: size = birth + tracks. Modes 1 to 5 expand like emitter scale modes, mode 0 adds 1 |
+| 0x58238c, 0x581c74 | Byte 234 set: rotate then scale. Clear: scale then rotate |
+| 0x55cd80, 0x55d440 | A 6 channel controller at +0x108 gives the random birth scale (X, Y, Z) and Euler angles, each uniform from zero |
+| 0x5819c4, 0x577db0 | Byte 239 is a mask of rotation axes negated at random |
+| 0x582304 | Byte 240 is a mask of texture axes mirrored at random (U, V) |
+
+The vertex programs are not in the executable. RPCS3's "Log shader programs"
+option writes them out; the particle ones only transform the vertices built by
+the PPU, so no size factor is applied on the GPU.
+
+Before these rules were applied the torch flame was about 0.7 times the bowl
+width in height, against about 1.0 to 1.1 in RPCS3 captures of the hall. It is
+now about 0.85 to 0.9, measured by eye on a different camera. The game flame
+is also whiter and has a wider red fringe.
 
 The torch flame illustrates these rules: its quad lies in the YZ plane, a
 quarter turn yaw brings it to the camera, and its sampled roll is masked out.
@@ -61,9 +93,11 @@ quarter turn yaw brings it to the camera, and its sampled roll is masked out.
 The converter bakes five RGBAH texels per tick and a stateless MultiMesh
 shader replays them without a per-frame script.
 
+Byte 23 is the draw pass (PPU 0x5785f8) and becomes the material render
+priority. Additive layers reproduce the sRGB sum of the console over black.
 Alpha blended layers receive the Godot scene lights and light probes, with a
-viewer facing normal. Additive and sky layers stay unshaded. This is a choice
-for integration in a relit scene, not behaviour read from the executable.
+viewer facing normal, unless their sequence also has additive layers (fire).
+Lighting is a choice for a relit scene, not behaviour read from the executable.
 
 ## Interpretation limits
 
@@ -74,8 +108,9 @@ reference capture. They have not been compared with a running emulator.
   alignment of byte 86, flipbooks spread over the lifetime, persistent looping
   for type 6 meshes and the sky distance scale.
 - Not converted: particles emitted by other particles (three nodes), the
-  screen distortion mesh (texture 1008), bounce and collision, dynamics
-  channels 2 to 7, type 17 logic, area activation and soft particles.
+  screen distortion meshes (water and torch heat haze), bounce and collision, dynamics
+  channels 2 to 7, type 17 logic, birth values of types 4 and 6,
+  the velocity and emitter variants of the sprite builder, area activation and soft particles.
 - The random generator differs, so individual particles do not match.
 - Only map513 has been exercised. Skipped nodes are listed in `skipped.json`.
 

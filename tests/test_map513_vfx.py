@@ -50,10 +50,10 @@ class CastleTest(unittest.TestCase):
             self.assertEqual(payload["groups"][2]["effects"], [1782, 1827, 1828, 1831])
             skipped = []
             items = list(layers(payload, skipped))
-            self.assertEqual(len(items), 170)
-            self.assertEqual(sum(layer["count"] for layer in items), 805)
+            self.assertEqual(len(items), 159)
+            self.assertEqual(sum(layer["count"] for layer in items), 794)
             self.assertEqual(sorted(s["reason"] for s in skipped),
-                             ["emitted by another particle"] * 3 + ["screen distortion pass"])
+                             ["emitted by another particle"] * 3 + ["screen distortion pass"] * 12)
             for layer in items:
                 self.assertTrue((out / f'{layer["texture"]}.png').is_file())
                 self.assertEqual(len(layer["keys"]), layer["duration"] + 1)
@@ -61,6 +61,9 @@ class CastleTest(unittest.TestCase):
             flames = [a for a in items if a["texture"] == 17 and a["duration"] == 24]
             self.assertEqual(len(flames), 11)
             flame = flames[0]
+            # The flame is drawn after the dark body of the same torch.
+            body = next(a for a in items if a["effect"] == 1782 and a["node"] == 3)
+            self.assertEqual((body["priority"], flame["priority"]), (1, 3))
             self.assertEqual(flame["position"], [-6768, 485, -7955])
             self.assertEqual(flame["keys"][12][:4], [254, 254, 254, 255])
             self.assertEqual((flame["frames"], flame["billboard"], flame["axes"]), (32, 1, 2))
@@ -70,6 +73,13 @@ class CastleTest(unittest.TestCase):
             self.assertAlmostEqual(flame["keys"][12][5], 4.25, places=5)
             self.assertAlmostEqual(flame["keys"][12][9], math.pi / 2, places=5)
             self.assertEqual(flame["keys"][12][10], 0.351806640625)
+            # Scale mode 5 keeps the three tracks apart. Each flame also draws a
+            # random width at birth and may mirror its yaw and roll.
+            self.assertEqual(flame["keys"][12][6], 1)
+            self.assertEqual(flame["spawn"]["scale"], [0.5, 0, 0])
+            self.assertAlmostEqual(flame["spawn"]["rotation"][2], math.tau, places=5)
+            self.assertEqual((flame["spawn"]["flip"], flame["spawn"]["uv_flip"],
+                              flame["spawn"]["scale_first"]), (6, 3, False))
             # The torch transform points the emitter forward axis up.
             self.assertAlmostEqual(basis(flame["rotation"])[1][2], 1, places=5)
             # Drips fall from the ceiling to the water before they expire.

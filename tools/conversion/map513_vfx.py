@@ -7,7 +7,7 @@ from .map_vfx import convert, layers, placements, slots
 
 # The fish controller addresses two related GOB meshes. Mesh 113 uses a
 # separate texture binding in both castle torch sequences.
-CASTLE = map_vfx.MapProfile(513, mesh_slots={(1831, 0): 1}, texture_slots={113: 4},
+CASTLE = map_vfx.MapProfile(513, mesh_slots={(1831, 0): 1},
                             morph_pairs={1036: 1037})
 TARGET = CASTLE.target
 
