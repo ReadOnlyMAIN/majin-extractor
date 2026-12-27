@@ -42,10 +42,16 @@ Keyboard bindings are project choices. Movement uses physical WASD positions.
 | 2 | Square | J or left click | Attack, queue next hit |
 | 2 + 0 | Square + Cross | J + Space | Thrust (at_d inferred from 3.23 m forward motion) |
 | 3 | Triangle | K | Evade, including low and locked variants |
-| 4 | L1 | Q | Hold to focus the nearest node in lock_targets |
+| 4 | L1 | Q | Hold for the throw stance: aim, side steps, Square throws |
+| 4 + 6 | L1 + R1 | Q + R | Lock on the nearest node in lock_targets |
 | 5 | L2 | C | Hold to crouch and sneak |
-| 6 | R1 | R | Power selection, Square also plays the throw gesture |
+| 6 | R1 | R | Power selection |
 | 7 | R2 | F | Companion orders, takes priority over powers |
+
+The throw stance, the L1 + R1 lock and Square throwing come from the tutorial
+records and the controller diagram. The details are interpretations of the
+motion names, not decoded behaviour: facing the camera or the locked target,
+the eight aim steps, and a locked side or back jump turning into an evasion.
 | 8, 9 | Start, Select | Escape, M | Request pause or map |
 
 The companion, interaction, power and menu requests use the controller's

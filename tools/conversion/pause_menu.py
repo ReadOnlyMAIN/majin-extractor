@@ -110,11 +110,11 @@ def bake(movies, textures, output):
             menu.draw(frame, key, compose(move(x, y, mirrored=side), local))
     frame.crop((0, 100, 1280, 600)).save(output / "frame.png")
 
-    # Tab banner with the two unavailable tabs off and Options lit.
+    # Tab banner of the first zone: the hero and Majin medallions stay empty
+    # (sprites 0x30 and 0x2A add their icons later in the game) and Options is lit.
     banner = layer((384, 176), (448, 0),
                    (menu, 0x12, move(640, 110.95)), (menu, 0x0A, move(640, 125)),
-                   (menu, 0x0E, move(640, 138)), (menu, 0x30, move(535, 79)),
-                   (menu, 0x2A, move(640, 79)))
+                   (menu, 0x0E, move(640, 138)))
     lit = layer((384, 176), (448, 0), (menu, 0x26, move(744, 79)))
     banner.alpha_composite(tint(lit, 0.45, 0.8, 1.35))
     banner.save(output / "header.png")

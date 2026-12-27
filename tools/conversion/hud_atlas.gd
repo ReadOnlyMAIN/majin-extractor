@@ -1,8 +1,8 @@
 extends SceneTree
-## Pack the resident_gage DDS resources into a single lossless UI texture.
+## Pack the resident HUD, guide panel and button DDS resources into a single lossless UI texture.
 ## Arguments are the extracted KB/flash/resident directory and output PNG.
 
-var atlas := Image.create_empty(480, 336, false, Image.FORMAT_RGBA8)
+var atlas := Image.create_empty(480, 400, false, Image.FORMAT_RGBA8)
 var source: String
 var failed := false
 
@@ -45,6 +45,11 @@ func _initialize() -> void:
 		_tile(0x6c + offset, x + 100, 224)
 		_tile(0x70 + offset, x + 168, 224)
 		_tile(0x6f + offset, x + 168, 288)
+	# Tutorial prompt backdrop (resident_guideUI) and the two PS3 glyphs it uses.
+	_tile(0x1, 0, 336, 0, 0, "resident_guideUI")
+	_tile(0x4, 128, 336, 0, 0, "resident_guideUI")
+	_tile(0x17, 256, 336, 0, 0, "resident_Ps3button")
+	_tile(0x22, 320, 336, 0, 0, "resident_Ps3button")
 	if failed or atlas.save_png(args[1]) != OK:
 		quit(1)
 		return
@@ -58,8 +63,8 @@ func _quad(first: int, x: int, y: int) -> void:
 	_tile(first - 3, x + 64, y + 64)
 
 
-func _tile(id: int, x: int, y: int, width := 0, height := 0) -> void:
-	var path := source.path_join("resident_gage_I%X" % id)
+func _tile(id: int, x: int, y: int, width := 0, height := 0, movie := "resident_gage") -> void:
+	var path := source.path_join("%s_I%X" % [movie, id])
 	var tile := Image.new()
 	if tile.load_dds_from_buffer(FileAccess.get_file_as_bytes(path)) != OK or tile.decompress() != OK:
 		push_error("Failed to decode " + path)

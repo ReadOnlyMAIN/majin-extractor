@@ -35,17 +35,39 @@ controls, generated to match their style.
 - The header keeps three tabs (hero, Majin, options) with the L2 and R2 rings.
 - Root entries: controller settings, display settings, audio settings,
   controller layout, then "return to title screen" on its own line.
+- In the first zone the hero and Majin medallions are empty.
 - The focused bar has a light overlay pulsing with a period of about 1.67 s.
 - The quit confirmation defaults to "No" and leaves the root visible behind.
 - The controller screen shows only the "Back" prompt.
 - Sound keeps playing while the menu is open.
 
+## Water backdrop
+
+`KB/shader/filterKbPause` in `static.pak` (technique `TKemumakiPause`) runs a
+height field on a quarter-resolution grid, one step per 30 fps frame. The
+parameters below are the defaults set by the EBOOT object constructor.
+
+| Stage | Behaviour |
+| --- | --- |
+| Fade | 0 to 1 by 0.05 per frame, back by 0.075 |
+| Drops | one random drop per step, depth 0.0075, radius 0.015 |
+| Wave | speed 0.45, height decay 0.999, velocity decay 0.99 |
+| Normals | slopes times 3, stored on 8 bits |
+| Composite | refraction 0.1, water colour (0.33, 0.55, 0.6), specular power 14 |
+| Caustics | threshold 0.2685 to 0.9999, gain 10, colour split (0.0025, 0.003) |
+
+The port is `ripple_step.gdshader`, `ripple_surface.gdshader` and
+`backdrop.gdshader`, driven by `water_backdrop.gd`. The light colour
+(64, 192, 255) is used as floats, as in the original.
+
 ## Differences in the Godot build
 
-- Settings reuse the title menu's screen instead of the PS3 sub-screens. The
-  benchmark and the pack downloads are only available from the title screen.
+- Root entries are resume, settings, controller layout and restart from the
+  last checkpoint. Settings reuses the title menu's screen, which replaces the
+  three PS3 sub-screens. The benchmark and the pack downloads are only
+  available from the title screen.
 - The hero and Majin tabs are drawn but inactive.
-- The controller layout keeps the original captions (L1 throws, L1 + R1 locks
-  on). The current Godot bindings differ: L1 locks on and R1 + attack throws.
-- The water backdrop is a shader over the paused scene, not the PS3 effect.
+- The composite's depth cut (0.99) is not replicated. The captures show the
+  hero tinted like the rest, which suggests it has no visible effect there.
+- A faint glow is added along the bottom edge.
 - The conversion is specific to these movies and does not run ActionScript.
