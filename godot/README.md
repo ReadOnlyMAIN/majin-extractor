@@ -86,7 +86,7 @@ work.
 
 ## Animated models and baked IK
 
-In **Majin Extractor**, choose **DDM to GLB** and set **Animations** to
+Under **Advanced tools** in **Majin Extractor**, choose **DDM to GLB** and set **Animations** to
 `all`, or choose **Export a folder** to export all animations by default.
 Both use the generic compact TRS decoder with baked IK by default. Explicit Euler rotations replace local joint
 rotations; they are not bind deltas. IK chains are read from skeleton flags,

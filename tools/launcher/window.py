@@ -1,21 +1,19 @@
-"""Qt desktop launcher. Keep resource processing in the existing CLI modules."""
+"""Desktop application: guided export first, individual command-line tools second."""
 
-import codecs
-import os
-import signal
-import shlex
-import subprocess
 import sys
 
-from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QTextCursor
+from PySide6.QtCore import QProcess, QSettings, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QIcon, QPixmap, QTextCursor
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
-    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
+    QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter,
+    QStackedWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .catalog import DDS, GROUPS, PAK, ROOT, XET, MapVfxTool
+from .export_page import ExportPage
+from .runner import Runner
+from .theme import ASSETS, apply
 
 
 def open_folder(edit):
@@ -107,29 +105,17 @@ def add_field(form, field):
     return edit.text
 
 
-class Launcher(QWidget):
+class ToolsPage(QWidget):
+    """One form per command-line tool, for contributors and fine control."""
+
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Majin Extractor")
-        self.resize(1080, 790)
-        self.setStyleSheet("""
-            QTreeWidget { border: none; background: #192f32; color: #eef6f4; padding: 8px; }
-            QTreeWidget::item { padding: 6px 2px; }
-            QTreeWidget::item:selected { background: #306461; border-radius: 4px; }
-            QLabel#title { font-size: 23px; font-weight: bold; }
-            QLineEdit, QComboBox { min-height: 28px; }
-            QPushButton { padding: 5px 10px; }
-            QPushButton#run { background: #14736c; color: white; border-radius: 5px;
-                               padding: 9px 22px; font-weight: bold; }
-            QPushButton#run:hover { background: #0e5953; }
-            QPushButton#run:disabled { background: #687979; }
-            QPlainTextEdit { background: #122326; color: #d7ece6; padding: 8px; border: none; }
-        """)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(16)
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
-        self.tree.setFixedWidth(265)
+        self.tree.setFixedWidth(250)
         self.tree.setIndentation(12)
         self.tree.setExpandsOnDoubleClick(False)
         layout.addWidget(self.tree)
@@ -145,8 +131,7 @@ class Launcher(QWidget):
             parent.setExpanded(group != "Research")
 
         body = QVBoxLayout()
-        body.setContentsMargins(18, 20, 24, 20)
-        body.setSpacing(12)
+        body.setSpacing(10)
         layout.addLayout(body, 1)
         self.title = QLabel()
         self.title.setObjectName("title")
@@ -186,18 +171,9 @@ class Launcher(QWidget):
         open_root.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(ROOT))))
         footer.addWidget(open_root)
 
-        self.process = QProcess(self)
-        if os.name == "posix":
-            # Keep Godot, ffmpeg and nested converters in a separate process group.
-            self.process.setUnixProcessParameters(QProcess.UnixProcessFlag.CreateNewSession)
-        self.process.setWorkingDirectory(str(ROOT))
-        self.process.setProcessChannelMode(QProcess.MergedChannels)
-        environment = QProcessEnvironment.systemEnvironment()
-        environment.insert("PYTHONIOENCODING", "utf-8")
-        self.process.setProcessEnvironment(environment)
-        self.process.readyReadStandardOutput.connect(self.read_output)
-        self.process.finished.connect(self.finished)
-        self.process.errorOccurred.connect(self.process_error)
+        self.process = Runner(self)
+        self.process.text.connect(self.read_output)
+        self.process.done.connect(self.finished)
         self.pages = {}
         self.tree.currentItemChanged.connect(self.select)
         self.tree.setCurrentItem(self.tree.topLevelItem(0).child(0))
@@ -231,7 +207,7 @@ class Launcher(QWidget):
                     "Files with matching names may be overwritten."
                 )
                 hint.setWordWrap(True)
-                hint.setStyleSheet("background: #dcece8; color: #163f3d; padding: 14px; border-radius: 6px;")
+                hint.setObjectName("muted")
                 form.addRow(hint)
             else:
                 extra.setPlaceholderText('Optional CLI flags · use double quotes around paths with spaces')
@@ -266,33 +242,22 @@ class Launcher(QWidget):
 
     def next_step(self):
         module, *args = self.pending.pop(0)
-        command = ["-u", "-m", f"tools.{module}", *args]
-        display = subprocess.list2cmdline if os.name == "nt" else shlex.join
-        self.log.appendPlainText("$ " + display([sys.executable, *command]) + "\n")
         step = {PAK: "Extracting archives", XET: "Converting XET", DDS: "Converting DDS"}
         self.status.setText(
             f"{self.total - len(self.pending)} / {self.total} · {step[module]}"
             if self.total > 1 else "Running…"
         )
-        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        self.process.start(sys.executable, command)
+        command = self.process.run_module(f"tools.{module}", args)
+        self.log.appendPlainText(f"$ {command}\n")
 
-    def read_output(self, final=False):
-        data = bytes(self.process.readAllStandardOutput())
+    def read_output(self, text):
         self.log.moveCursor(QTextCursor.End)
-        self.log.insertPlainText(self.decoder.decode(data, final))
+        self.log.insertPlainText(text)
 
-    def process_error(self, error):
-        if error == QProcess.FailedToStart:
-            self.log.appendPlainText(self.process.errorString())
-            self.status.setText("Could not start Python")
-            self.set_busy(False)
-
-    def finished(self, code, exit_status):
-        self.read_output(final=True)
-        if self.cancelled:
+    def finished(self, code, crashed):
+        if self.process.cancelled:
             self.status.setText("Stopped · partial files may remain")
-        elif code or exit_status == QProcess.CrashExit:
+        elif code or crashed:
             self.status.setText(f"Failed · exit code {code}")
         elif self.pending:
             self.next_step()
@@ -305,30 +270,68 @@ class Launcher(QWidget):
         self.set_busy(False)
 
     def cancel(self):
-        self.cancelled = True
         self.pending.clear()
-        pid = self.process.processId()
-        if pid and os.name == "posix":
-            try:
-                os.killpg(pid, signal.SIGKILL)
-                return
-            except ProcessLookupError:
-                pass
-        elif pid and os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
-                           creationflags=subprocess.CREATE_NO_WINDOW, check=False)
-        self.process.kill()
+        self.process.cancel()
+
+
+class Launcher(QWidget):
+    def __init__(self, settings=None):
+        super().__init__()
+        self.setWindowTitle("Majin Extractor")
+        self.setWindowIcon(QIcon(str(ASSETS / "icon.png")))
+        self.resize(1240, 860)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        rail = QFrame()
+        rail.setObjectName("rail")
+        rail.setFixedWidth(180)
+        layout.addWidget(rail)
+        navigation = QVBoxLayout(rail)
+        logo = QLabel()
+        logo.setPixmap(QPixmap(str(ASSETS / "icon.png")).scaled(
+            72, 72, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        navigation.addWidget(logo, 0, Qt.AlignHCenter)
+        name = QLabel("Majin Extractor")
+        name.setObjectName("heading")
+        navigation.addWidget(name, 0, Qt.AlignHCenter)
+        navigation.addSpacing(16)
+
+        self.stack = QStackedWidget()
+        layout.addWidget(self.stack, 1)
+        self.export = ExportPage(settings or QSettings("majin-extractor", "majin-extractor"))
+        self.tools = ToolsPage()
+        self.nav = []
+        for index, (title, page) in enumerate((("Extract", self.export), ("Advanced tools", self.tools))):
+            self.stack.addWidget(page)
+            entry = QPushButton(title)
+            entry.setObjectName("nav")
+            entry.setCheckable(True)
+            entry.setAutoExclusive(True)
+            entry.setChecked(not index)
+            entry.clicked.connect(lambda _checked=False, index=index: self.stack.setCurrentIndex(index))
+            navigation.addWidget(entry)
+            self.nav.append(entry)
+        navigation.addStretch()
+        help_button = QPushButton("Documentation")
+        help_button.setObjectName("nav")
+        help_button.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(ROOT / "README.md"))))
+        navigation.addWidget(help_button)
 
     def closeEvent(self, event):
-        if self.process.state() != QProcess.NotRunning:
+        if self.export.runner.busy or self.tools.process.busy:
             event.ignore()
-            self.status.setText("Stop the current task before closing")
+            QMessageBox.information(self, "Task running", "Cancel the current task before closing.")
         else:
             event.accept()
 
 
 def run():
     app = QApplication(sys.argv)
+    app.setApplicationName("Majin Extractor")
+    apply(app)
     window = Launcher()
     window.show()
     return app.exec()

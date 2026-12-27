@@ -172,8 +172,12 @@ def extract_pak(
     executor: Executor,
     *,
     quiet: bool = False,
+    written: set[Path] | None = None,
 ) -> int:
-    """Extract one archive using a reusable decompression executor."""
+    """Extract one archive using a reusable decompression executor.
+
+    Paths of the extracted resources are added to *written* when given.
+    """
     data = pak_path.read_bytes()
     if len(data) < 0x10:
         raise ValueError("PAK trop court")
@@ -200,6 +204,8 @@ def extract_pak(
                 )
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(result)
+        if written is not None:
+            written.add(destination)
         if not quiet:
             print(f"[OK] {destination.relative_to(out_dir)} ({len(result)} bytes)")
     print(f"{pak_path.name}: {len(entries)} extracted from indexed records")

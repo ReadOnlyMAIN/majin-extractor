@@ -8,6 +8,65 @@ recovered assets can be reused for any purpose. The primary target is **Godot
 PNG for textures), but nothing in the extraction or conversion pipeline depends
 on a single engine.
 
+## Quick start
+
+You need your own dump of the PS3 game (no game files are distributed here),
+Python 3.10 or newer and, depending on what you export, [FFmpeg](https://ffmpeg.org)
+for sounds and [Godot 4.8](https://godotengine.org) for Godot projects.
+
+```bash
+python -m pip install -r requirements-ui.txt
+python main.py
+```
+
+1. **Game** — choose the unpacked dump, the folder containing `PS3_GAME`
+   (unpack `.iso` or `.7z` files first). A dump placed in `game_files/package`
+   is found automatically.
+2. **Selection** — tick characters, maps, objects, sounds, texts and so on.
+   The search box looks through everything, and clicking a resource previews
+   some of its textures.
+3. **Format** — pick one, choose a destination and press **Extract**.
+
+| Format | What you get |
+| --- | --- |
+| Original files | The unpacked PS3 formats, under `KB/`. |
+| Open formats | GLB models with animations, PNG textures, Ogg sounds. Files without an open equivalent are copied as they are. |
+| Godot 4 project | Assets under `original_files/`, materials and import scripts in `majin_utility/`, imported by Godot. Use a new or empty folder, or an existing project. |
+
+Dependencies are handled for you: shared textures are unpacked with any model,
+and a map brings the scenery models it places. Character costumes are grouped as
+**Tepeu (chr1)** and **Teotl (chr2)**. Other resources keep their game ID because
+their names are not established.
+
+Good to know:
+
+- Files with the same names in the destination are replaced. In an existing
+  Godot project, `project.godot` and the existing files of `majin_utility/` are
+  left alone. Close the project in the Godot editor before an automatic import.
+- Conversion is not complete for every asset: see the limits under
+  [Animated models](#animated-models-and-godot-4). Problems are counted at the
+  end of the export and listed under **Show details**.
+- Map foliage resources (`*_foliage.tres`) expect the scripts of a foliage addon
+  that is not part of this repository.
+- Cancelling can leave partial files in the destination.
+
+### Without the interface
+
+The same exports are available on the command line:
+
+```bash
+python -m tools.export --game PATH_TO_DUMP --list
+python -m tools.export --game PATH_TO_DUMP --target godot --out PROJECT chr300 map101
+python -m tools.export --game PATH_TO_DUMP --target open --out assets maps music
+```
+
+A category name (`maps`, `characters`, `audio`, …) selects all of it.
+`--option animations=false`, `--option import=false` and
+`--option godot=PATH` change target settings.
+
+Adding Unreal Engine or another destination takes one Python file: see
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Goals
 
 1. **Generic assets first.** Prefer open, well-documented formats (GLB, PNG,
@@ -26,9 +85,10 @@ on a single engine.
 ## Project layout
 
 ```text
-main.py                    desktop launcher
+main.py                    desktop application
 tools/
-  launcher/                desktop forms and command runner
+  export/                  guided export: catalog, jobs and output targets
+  launcher/                desktop interface
   extraction/
     pak_extractor.py       PAK archive extraction
   conversion/
@@ -60,41 +120,25 @@ game_files/                ISO, PAK, and extracted resources (ignored by Git)
 output/                    local generated results (ignored by Git)
 ```
 
-The desktop launcher runs the command-line tools under `tools/`. Files under
+The desktop application runs the command-line tools under `tools/`. Files under
 `research/legacy/` are retained for research purposes and are not part of the
 supported pipeline. The action plan and current status are tracked in
 [`ROADMAP.md`](ROADMAP.md).
 
 ## Installation
 
-### Desktop interface
+### Advanced tools
 
-From the project directory, install the desktop dependencies once and start
-the launcher with the same Python interpreter.
+The **Advanced tools** page runs each converter, validator and research script
+on its own. Install the dependencies above and run `python main.py`, or use the
+[VS Code launcher](.vscode/README.md): install them in the repository's `.venv`,
+then press **F5**.
 
-```powershell
-python -m pip install -r requirements-ui.txt
-python main.py
-```
-
-The [VS Code launcher](.vscode/README.md) uses the repository's `.venv`.
-Install the desktop dependencies there, then press **F5** to launch **Majin Extractor**.
-
-For a first run, select **Extract & convert textures**, choose one PAK file
-and set an empty extraction folder. Click **Run 3 steps** to extract the archive
-and convert XET and DDS textures. Both converters scan the entire extraction
-folder, including earlier results. Existing files with the same names may be
-overwritten. Use **Open** beside a destination to view the results.
-
-Select an individual tool in the sidebar for models, motion, Godot exports,
-menus, validation or research. **CLI help** lists the tool's options. Enter
-advanced flags in **Extra options**, using double quotes around paths with
-spaces. All relative paths start at the project root.
-
-The log shows each command and its output. A nonzero exit code stops the
-sequence. Check the log for individual files skipped or reported as errors
-even when the command finishes normally. **Stop** can leave partial files.
-Tools that use external programs such as Godot or FFmpeg still require them.
+**CLI help** lists a tool's options. Enter advanced flags in **Extra options**,
+using double quotes around paths with spaces. Relative paths start at the
+project root. A nonzero exit code stops a sequence; check the log for files
+skipped or reported as errors even when a command finishes normally. **Stop**
+can leave partial files.
 
 ### Command line only
 
@@ -174,7 +218,7 @@ For characters using ModTentacle, follow the [scripted PS3 import](godot/animati
 It rebuilds selected characters from disc PAKs and the matching local ELF,
 then imports and validates their animated scenes in Godot 4.8.
 
-In the desktop interface, choose **DDM to GLB** and set **Animations** to
+Under **Advanced tools**, choose **DDM to GLB** and set **Animations** to
 `all` for one model, or use **Export a folder** for a recursive export with
 all animations enabled by default. Both tools accept animation names or globs
 and default to baked IK. The decoder follows binary structure, without character-name branches.

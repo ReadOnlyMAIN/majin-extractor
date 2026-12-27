@@ -45,11 +45,16 @@ class WindowTests(unittest.TestCase):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from tools.launcher.window import QApplication, Launcher
         cls.app = QApplication.instance() or QApplication([])
-        cls.window = Launcher()
+        from PySide6.QtCore import QSettings
+        cls.settings_folder = tempfile.TemporaryDirectory()
+        settings = QSettings(str(Path(cls.settings_folder.name) / "test.ini"), QSettings.IniFormat)
+        cls.launcher = Launcher(settings)
+        cls.window = cls.launcher.tools
 
     @classmethod
     def tearDownClass(cls):
-        cls.window.close()
+        cls.launcher.close()
+        cls.settings_folder.cleanup()
 
     def select(self, module, *values):
         from PySide6.QtWidgets import QLineEdit
