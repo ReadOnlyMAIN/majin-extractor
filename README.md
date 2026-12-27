@@ -213,7 +213,7 @@ The larger `analysis.json` is omitted with `--final`. Positions are scaled by
 0.01 to meter-like units; `--scale` overrides this.
 
 **Remaining limits:** secondary rig controls and exact source-engine IK
-pole/twist/stretch rules still need verification. Composite qstm states and
+pole/twist/stretch rules still need verification. Composite states and
 several geometry variants, including the rigid gim103 DDM, remain unsupported.
 The pipeline now exports full skeletal motion on supported character layouts;
 complete fidelity for every game model is still a research goal.

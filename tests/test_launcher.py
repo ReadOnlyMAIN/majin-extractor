@@ -101,3 +101,29 @@ class WindowTests(unittest.TestCase):
             self.window.execute.click()
             log = self.wait_for_finish()
             self.assertTrue((output / "image.png").is_file(), log)
+
+    def test_map_vfx_modes(self):
+        from PySide6.QtWidgets import QComboBox
+        with tempfile.TemporaryDirectory(prefix="map vfx ") as folder:
+            project = Path(folder)
+            (project / "project.godot").touch()
+            scene = project / "castle_opening.tscn"
+            scene.touch()
+            self.select("conversion.map_vfx", "513", ".", "", folder, "", scene, "Map513")
+            page = self.window.scroll.widget()
+            mode = page.findChild(QComboBox)
+
+            def command(index):
+                mode.setCurrentIndex(index)
+                return self.window.tool.commands([read() for read in self.window.readers])[0]
+
+            extraction = command(0)
+            self.assertEqual(extraction, ["conversion.map_vfx", "--map", "513", "--root", ".",
+                                          "--out", "output/map513-vfx"])
+            self.assertEqual(command(1), extraction + ["--project", folder, "--resources-only"])
+            self.assertEqual(command(2), extraction + ["--project", folder, "--scene", scene.name,
+                                                       "--parent", "Map513"])
+            scene.unlink()
+            with self.assertRaisesRegex(ValueError, "tscn"):
+                command(2)
+            self.assertEqual(command(0), extraction)

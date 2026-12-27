@@ -15,11 +15,11 @@ from PySide6.QtWidgets import (
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from .catalog import DDS, GROUPS, PAK, ROOT, XET
+from .catalog import DDS, GROUPS, PAK, ROOT, XET, MapVfxTool
 
 
 def open_folder(edit):
-    path = ROOT / edit.text().strip()
+    path = ROOT / (edit.text().strip() or edit.property("default_folder") or "")
     if not path.is_dir() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
         QMessageBox.information(edit, "Open folder", f"Could not open {path}")
 
@@ -37,6 +37,39 @@ def browse(edit, kind):
         path, _ = QFileDialog.getOpenFileName(edit, "Choose file", str(start))
     if path:
         edit.setText(path)
+
+
+def configure_map_vfx(form):
+    def control(row):
+        return form.itemAt(row, QFormLayout.FieldRole).layout().itemAt(0).widget()
+
+    mode = form.itemAt(0, QFormLayout.FieldRole).widget()
+    number, output, project, executable, scene, parent = map(control, (1, 3, 4, 5, 6, 7))
+    executable.setPlaceholderText("godot on PATH")
+
+    def refresh():
+        for row in (4, 5, 6, 7):
+            form.setRowVisible(row, mode.currentIndex() >= (1 if row < 6 else 2))
+        value = number.text().strip()
+        valid = value.isascii() and value.isdecimal() and len(value) <= 9
+        folder = f"output/map{int(value):03d}-vfx" if valid else ""
+        output.setProperty("default_folder", folder)
+        output.setPlaceholderText(folder)
+        scene.setPlaceholderText("castle_opening.tscn" if value == "513" else "Project-relative .tscn path")
+        parent.setPlaceholderText("Map513" if value == "513" else "Direct child of the scene root")
+
+    def choose_scene():
+        base = ROOT / project.text().strip()
+        path, _ = QFileDialog.getOpenFileName(scene, "Choose target scene", str(base), "Godot scenes (*.tscn)")
+        if path:
+            scene.setText(path)
+
+    button = QPushButton("File…")
+    button.clicked.connect(choose_scene)
+    form.itemAt(6, QFormLayout.FieldRole).layout().addWidget(button)
+    mode.currentIndexChanged.connect(refresh)
+    number.textChanged.connect(refresh)
+    refresh()
 
 
 def add_field(form, field):
@@ -189,7 +222,9 @@ class Launcher(QWidget):
             form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
             readers = [add_field(form, field) for field in self.tool.fields]
             extra = QLineEdit()
-            if pipeline:
+            if isinstance(self.tool, MapVfxTool):
+                configure_map_vfx(form)
+            elif pipeline:
                 hint = QLabel(
                     "For a first run, choose a single .pak file and an empty extraction folder. "
                     "Both converters scan everything in that folder, including previous extractions. "

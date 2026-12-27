@@ -172,8 +172,10 @@ Les matériaux de chr100 restent non résolus ; ce modèle apparaît sans textur
    mais les règles de pole/twist, stretch et limites ne sont pas encore comparées
    à une capture ou à l'exécutable du jeu. Le solveur est une reconstruction
    géométrique explicitement nommée `two_bone_fk_plane`.
-3. **États composites/poses sans payload** : décoder les instructions qstm pour
-   reconstruire tous les états nommés, leurs transitions et leurs événements.
+3. **États composites/poses sans payload** : les blocs qstm sont décodés (pistes
+   d'événements) et ne les reconstruisent pas. La piste restante est le code du
+   jeu ; voir [QSTM](research/QSTM_TRACK_FINDINGS.md) et
+   [sélection par actions](research/ACTION_MOTION_FINDINGS.md).
 4. **Géométries encore non prises en charge**, notamment le DDM rigide de gim103 :
    ses courbes sont décodées, mais sa géométrie échoue encore dans le convertisseur.
    Le succès sur tous les modèles n'est donc pas acquis.

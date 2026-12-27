@@ -65,6 +65,40 @@ class Tool:
         return [[self.module, *args, *extra]]
 
 
+VFX_MODES = ("Extract only", "Generate Godot resources", "Generate resources and update scene")
+LOCAL_GODOT = ROOT / "output/Godot_v4.8-stable_linux.x86_64"
+LOCAL_PROJECT = ROOT.parent.parent / "Godot/majin-godot"
+
+
+class MapVfxTool(Tool):
+    def commands(self, values, extra=()):
+        mode, number, source, out, project, executable, scene, parent = (v.strip() for v in values)
+        if mode not in VFX_MODES or len(number) > 9 or not number.isascii() or not number.isdecimal():
+            raise ValueError("Choose a mode and enter a numeric map ID.")
+        if not out:
+            out = f"output/map{int(number):03d}-vfx"
+        if mode == VFX_MODES[0]:
+            project = executable = ""
+        elif not project or not (ROOT / project / "project.godot").is_file():
+            raise ValueError("Choose a Godot project folder containing project.godot.")
+        if mode != VFX_MODES[2]:
+            scene = parent = ""
+        else:
+            if int(number) == 513:
+                scene = scene or "castle_opening.tscn"
+                parent = parent or "Map513"
+            if not scene or not parent:
+                raise ValueError("Enter both the target scene and its map parent node.")
+            base = (ROOT / project).resolve()
+            path = (base / scene.removeprefix("res://")).resolve()
+            if not path.is_relative_to(base) or path.suffix != ".tscn" or not path.is_file():
+                raise ValueError("Choose a .tscn file inside the selected project.")
+            scene = path.relative_to(base).as_posix()
+        if mode == VFX_MODES[1]:
+            extra = ["--resources-only", *extra]
+        return super().commands(["", number, source, out, project, executable, scene, parent], extra)
+
+
 archives = Field("PAK file or folder", "source", PACKAGES)
 extracted = Field("Extracted files", "destination", EXTRACTED)
 textures = Field("PNG folder", "destination", TEXTURES)
@@ -105,6 +139,16 @@ GROUPS = {
                                    Field("Show curve statistics", "flag", False, "--curve-stats"))),
     ],
     "Godot": [
+        MapVfxTool("Map VFX", "Extract particles from the original game files. Only map513 has been verified. "
+                   "Scene integration updates the selected scene on disk.", "conversion.map_vfx", (
+                       Field("Mode", "choice", VFX_MODES[0], optional=True, choices=VFX_MODES),
+                       Field("Map ID", "text", "513", "--map"),
+                       Field("Game files", "folder", "game_files", "--root"),
+                       Field("Extraction folder", "destination", "", "--out", True),
+                       Field("Godot project", "folder", str(LOCAL_PROJECT) if (LOCAL_PROJECT / "project.godot").is_file() else "", "--project", True),
+                       Field("Godot executable", "program", str(LOCAL_GODOT) if LOCAL_GODOT.is_file() else "", "--godot", True),
+                       Field("Target scene", "scene", "", "--scene", True),
+                       Field("Parent node", "text", "", "--parent", True))),
         Tool("Export a folder", "Choose a folder under KB. Leave the project blank to export into output/decoded.",
              "conversion.export_folder_to_godot", (
                  Field("Source folder", "folder"), Field("Godot project", "folder", "", "--godot-project", True),

@@ -1,0 +1,90 @@
+"""Castle VFX extraction and scene integration checks."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.conversion.map513_vfx import extract, integrate, layers, placements, slots
+
+ROOT = Path("game_files")
+
+
+class SceneTest(unittest.TestCase):
+    def test_patch_once(self):
+        scene = ('[gd_scene format=3]\n[ext_resource type="Script" id="1"]\n'
+                 '[node name="Map513" type="Node3D" parent="."]\n'
+                 '[node name="WallsAndFloor" type="StaticBody3D" parent="Map513"]\n')
+        updated = integrate(scene)
+        self.assertEqual(integrate(updated), updated)
+        self.assertEqual(updated.count('parent="Map513" instance=ExtResource("map_vfx")'), 1)
+        with self.assertRaises(ValueError):
+            integrate("")
+
+    def test_bad_input(self):
+        with self.assertRaises(ValueError):
+            placements(b"invalid")
+        with self.assertRaises(ValueError):
+            slots(bytes(16), 0, [1])
+
+
+@unittest.skipUnless((ROOT / "decompressed/KB/data/map/map0513/effect").is_file(),
+                     "Requires local map513 files")
+class CastleTest(unittest.TestCase):
+    def test_original_banks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            extract(ROOT, out)
+            payload = json.loads((out / "source.json").read_text())
+            self.assertEqual(len(payload["effects"]), 12)
+            self.assertEqual(len(payload["models"]), 12)
+            self.assertEqual(payload["effects"]["1782"]["texture_slots"], {"1": 3, "3": 17, "4": 202})
+            self.assertEqual(payload["groups"][2]["effects"], [1782, 1827, 1828, 1831])
+            items = list(layers(payload))
+            self.assertEqual(len(items), 174)
+            self.assertEqual(sum(layer["count"] for layer in items), 925)
+            for layer in items:
+                self.assertTrue((out / f'{layer["texture"]}.png').is_file())
+                self.assertEqual(len(layer["keys"]), layer["duration"] + 1)
+                self.assertGreater(max(k[3] for k in layer["keys"]), 0)
+            flames = [a for a in items if a["texture"] == 17 and a["duration"] == 24]
+            self.assertEqual(len(flames), 11)
+            self.assertEqual(flames[0]["position"], [-6768, 485, -7955])
+            self.assertEqual(flames[0]["keys"][12][:4], [254, 254, 254, 255])
+            self.assertEqual(flames[0]["frames"], 32)
+            # The flame has two linear scale channels and a sampled rotation.
+            self.assertAlmostEqual(flames[0]["keys"][12][4], 2.6875, places=5)
+            self.assertAlmostEqual(flames[0]["keys"][12][5], 4.25, places=5)
+            self.assertEqual(flames[0]["keys"][12][7], 0.351806640625)
+            streak = next(a for a in items if a["texture"] == 1380)
+            self.assertAlmostEqual(streak["keys"][25][4], 0.8)
+            self.assertEqual(streak["keys"][25][5], 10)
+            # Changing the extracted controller changes the conversion directly.
+            node = payload["effects"]["1782"]["nodes"][7]
+            node["tracks"]["appearance"][12][1] = 9.5
+            changed = next(a for a in layers(payload) if a["effect"] == 1782 and a["node"] == 7)
+            self.assertEqual(changed["keys"][12][4], 9.5)
+
+    @unittest.skipUnless(Path("output/Godot_v4.8-stable_linux.x86_64").exists(), "Requires local Godot 4.8")
+    def test_repeatable_export(self):
+        from tools.conversion.map513_vfx import CASTLE, remove_placeholders
+        from tools.conversion.map_vfx import run
+
+        godot = Path("output/Godot_v4.8-stable_linux.x86_64").resolve()
+        scene = Path("castle_opening.tscn")
+        original = ('[gd_scene format=3]\n[node name="CastleOpening" type="Node3D"]\n'
+                    '[node name="Map513" type="Node3D" parent="."]\n'
+                    '[node name="Architecture" parent="Map513" instance=ExtResource("1_map")]\n'
+                    '[node name="WallsAndFloor" type="StaticBody3D" parent="Map513"]\n')
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder)
+            (project / scene).write_text(original)
+            results = []
+            for _ in range(2):
+                run(CASTLE, ROOT, project / "extracted", godot, project, scene, "Map513", remove_placeholders)
+                results.append({p.relative_to(project): p.read_bytes() for p in project.rglob("*") if p.is_file()})
+            self.assertEqual(results[0].keys(), results[1].keys())
+            for key, data in results[0].items():
+                self.assertTrue(data == results[1][key], str(key))
+            self.assertEqual(results[1][scene].count(b'name="MapEffects"'), 1)
+            self.assertIn(CASTLE.target / "tracks.res", results[1])

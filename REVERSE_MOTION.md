@@ -117,7 +117,12 @@ restent dans les diagnostics, sans courbe inventée.
 
 Les corps qstm sont conservés jusqu'au début du record suivant. L'ancien
 parseur incluait à tort son mot de type, d'où certaines fausses interprétations
-du footer qstm. Le bytecode d'événements et de composition reste à décoder.
+du footer qstm. Ces corps sont des
+pistes d'événements par image, sans référence à une autre animation
+([research/QSTM_TRACK_FINDINGS.md](research/QSTM_TRACK_FINDINGS.md)). La
+sélection des motions par les tables d'actions est décrite dans
+[research/ACTION_MOTION_FINDINGS.md](research/ACTION_MOTION_FINDINGS.md) ; elle
+donne un contexte aux segments anonymes, pas un nom.
 L'index de courbes du package contient offsets et mots bruts par slot ; ses
 anciennes interprétations en timeline/grille de huit frames sont invalidées.
 
@@ -174,7 +179,7 @@ finies, noms présents et cibles IK cohérentes avec les bornages enregistrés.
 1. Identifier la sémantique des contrôleurs secondaires et comparer leurs effets
    sur les déformations ; garder les records bruts jusqu'à preuve.
 2. Comparer poles, twist, orientations et stretch à une référence du jeu.
-3. Reconstruire les états sans payload et composites via le bytecode qstm.
+3. Établir par le code du jeu comment sont joués les états sans payload et composites.
 4. Étendre le décodeur géométrique aux variantes encore refusées (dont gim103
    rigide) pour atteindre l'objectif d'export de n'importe quel modèle.
 5. Étendre les goldens Godot et la validation visuelle sur les familles distinctes.
