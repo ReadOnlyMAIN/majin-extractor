@@ -28,13 +28,14 @@ Byte 19 of a type 1 node is its binding and 30, 34 (big endian words) its joints
 | --- | --- |
 | 2 | follows the first joint |
 | 4 | stretches the mesh from the first joint to the second |
-| 6 | stretches the mesh from a single joint; the other end is not decoded (the floor is likely) |
+| 6 | stretches the mesh from the joint to the place where the effect was started (PPU 0x56c174) |
 
 They are kept in the `sqb_binding` and `sqb_joints` metadata of the layers. `play()`
 does not use them yet: it plays the whole sequence at the given transform. Meshes with
 byte 268 set to 1 receive their size from the game code (PPU 0x57b838), through the
-`stretch` instance uniform. The meaning of the bindings is inferred from the joint
-pairs, not from the code.
+`stretch` instance uniform. The bindings are read by the jump table
+of PPU 0x56bc90. Both stretches point the Z axis along the two ends and write their
+distance in the Z scale alone (0x56c5e8 to 0x56c60c): the width never changes.
 
 ## Reconstructions
 
@@ -43,14 +44,18 @@ pairs, not from the code.
   the sprite of effect 417 (texture 235), which has the same cycle but belongs to the tar
   on the hero. The timing, width and grey tint are fitted on the capture. The code
   starting these drips on the enemies was not found.
-- The sticky tar uses the mesh, textures and tracks of effect 139. Its long axis is Z, one
-  centimetre which the game stretches; the narrow end is on the heel. Fitted on
-  `game_files/references/tar_steps_chr300_vfx.mp4`: it starts when a heel lands and again
-  when it leaves, breaks at about 0.55 m, falls and fades on the floor. The table names
-  other joints for 139; the heels come from the capture.
-- The size, pace and flattening of the drops, and the tint of the sticky tar.
-- The highlight ramp is lit by the scene lights without the console offset, and
-  the exponent of the normal mapped highlight (24) is chosen.
+- The sticky tar replays effect 139 without any added tint, fade or thinning. Its alpha
+  track rises from 0 to 1 in 10 ticks, holds until tick 34, falls to 0.1 at tick 48 and
+  fades out by tick 65, over a constant grey of 0.47. The narrow end is on the heel.
+  Fitted on `game_files/references/tar_steps_chr300_vfx.mp4`: the start, when a heel leaves
+  the floor (nothing at the landing), and the speed. The strands are full after 5 frames
+  and gone after about 22, which is 60 ticks per second; the maps use 30. The table names
+  other joints for 139, the heels come from the capture.
+- The size, pace and flattening of the drops.
+- The lit program (119 in the shader file, engine 64) draws `texture * (colour + light *
+  highlight)` and applies the alpha without gain (`cRatio.y` is 1, PPU 0x592e10). The
+  light, its exponent and the overall gain are set at run time: the scene lights and an
+  exponent of 24 stand in for them. The highlight ramp ignores the console offset.
 
 ## Tar materials
 

@@ -31,6 +31,7 @@ varying float normal_warp;
 // Exponent of the normal mapped highlight. The console constant was not read.
 uniform float gloss_power = 24.0;
 varying vec3 particle_color;
+varying vec3 matter;
 #endif
 #ifdef SOFT
 // The console fades these layers where they meet the scene.
@@ -298,6 +299,7 @@ void fragment() {
 	}
 	NORMAL = surface;
 	particle_color = tint.rgb;
+	matter = pixel.rgb;
 #else
 	// Particles have no surface normals. Lit variants face the viewer on both sides.
 	NORMAL = VIEW;
@@ -335,8 +337,9 @@ void light() {
 		SPECULAR_LIGHT += texture(highlight_ramp, vec2(0.5 * facing + 0.5, 0.5)).rgb * particle_color * energy;
 	}
 	if (has_normal) {
-		// The console multiplies this highlight by the texture.
-		SPECULAR_LIGHT += ALBEDO * pow(max(facing, 0.0), gloss_power) * energy;
+		// The console multiplies this highlight by the texture, without the particle
+		// colour: texture * (colour + light * highlight).
+		SPECULAR_LIGHT += matter * pow(max(facing, 0.0), gloss_power) * energy;
 	}
 }
 #endif

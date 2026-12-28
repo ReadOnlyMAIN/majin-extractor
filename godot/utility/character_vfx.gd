@@ -2,9 +2,9 @@ extends Node3D
 ## Replays the console effects of a character: the drops of tar under its drips, and the
 ## sticky tar which stretches between a lifted heel and the floor.
 ##
-## The meshes, tracks and joints come from the game files. The console code starting them
-## is not decoded: the moments, the breaking length and the size of the drops are fitted
-## on a capture of the castle cutscene.
+## The meshes, tracks, joints and stretching come from the game files. The console code
+## starting them is not decoded: the moments, the speed of the sticky tar and the size of
+## the drops are fitted on a capture of the castle cutscene.
 
 ## Effect of the tar stretched from a joint, and effect whose second layer is a drop.
 const GUM := 139
@@ -18,13 +18,10 @@ const RANGE := 30.0
 ## Height of the heel over its lowest position at which it lands, and at which it leaves.
 const PLANTED := 0.02
 const LIFTED := 0.035
-## Length at which the sticky tar breaks, in metres, and seconds it takes to fall.
-const SNAP := 0.55
-const RECOIL := 0.13
-## Length of the tar left on the floor once broken.
-const REMNANT := 0.05
-## Brings out the grey green highlights which the capture shows under the castle lights.
-const GUM_SHADE := Vector4(1.4, 1.8, 1.5, 0.9)
+## Longest reach of the sticky tar while it is visible, in metres.
+const GUM_REACH := 1.5
+## The console plays the sticky tar at 60 ticks per second, the tracks count 30.
+const GUM_SPEED := 2.0
 ## Length of the mesh of the sticky tar, which the console code stretches, in metres.
 const GUM_LENGTH := 0.01
 
@@ -54,9 +51,8 @@ func _ready() -> void:
 			for toe in _foot_bones():
 				# The toes barely leave the floor in a walk, the heel does.
 				_feet.append({"heel": _skeleton.get_bone_parent(toe), "lowest": INF, "planted": true,
-						"anchor": Vector3.INF, "tip": Vector3.ZERO, "recoil": 0.0, "broken": true,
-						# The tar of the last step still fades when the next one starts.
-						"gum": _create_gum(), "spare": _create_gum()})
+						"anchor": Vector3.INF,
+						"gum": _create_gum()})
 	set_process(_is_busy())
 
 
@@ -103,9 +99,8 @@ func _create_gum() -> GPUParticles3D:
 	gum.top_level = true
 	# Both ends move while the particle lives, so that it has to follow its node.
 	gum.local_coords = true
-	gum.extra_cull_margin = SNAP
-	gum.process_material = gum.process_material.duplicate()
-	(gum.process_material as ShaderMaterial).set_shader_parameter("shade", GUM_SHADE)
+	gum.extra_cull_margin = GUM_REACH
+	gum.speed_scale = GUM_SPEED
 	add_child(gum)
 	return gum
 
@@ -173,7 +168,7 @@ func _process(delta: float) -> void:
 			source.drop.global_transform = Transform3D(turn, point)
 			source.drop.restart()
 	for foot in _feet:
-		_step(foot, delta)
+		_step(foot)
 
 
 func _bone_position(bone: int) -> Vector3:
@@ -207,44 +202,26 @@ func _foot_bones() -> Array[int]:
 	return feet
 
 
-## The tar splashes around a landing heel, then stretches from the leaving one until it
-## breaks and falls. What is left on the floor fades with the age of the particle.
-func _step(foot: Dictionary, delta: float) -> void:
+## Start the sticky tar when a heel leaves the floor, and keep it between both. It fades
+## with its tracks alone.
+func _step(foot: Dictionary) -> void:
 	var heel := _bone_position(foot.heel)
 	var floor_point := _floor(heel + Vector3.UP * 0.5)
 	var height := heel.y - floor_point.y
 	foot.lowest = minf(foot.lowest, height)
 	height -= foot.lowest
-	if (not foot.planted and height < PLANTED) or (foot.planted and height > LIFTED):
-		foot.planted = not foot.planted
-		var fresh: GPUParticles3D = foot.spare
-		foot.spare = foot.gum
-		foot.gum = fresh
+	if not foot.planted and height < PLANTED:
+		foot.planted = true
+	elif foot.planted and height > LIFTED:
+		foot.planted = false
 		foot.anchor = floor_point
-		foot.broken = false
-		foot.recoil = 0.0
-		fresh.restart()
-	if foot.broken:
-		if foot.recoil > 0.0:
-			foot.recoil = maxf(foot.recoil - delta, 0.0)
-			var rest: Vector3 = foot.anchor + Vector3.UP * REMNANT
-			_stretch(foot, rest.lerp(foot.tip, foot.recoil / RECOIL))
-		return
-	if heel.distance_to(foot.anchor) > SNAP:
-		foot.broken = true
-		foot.recoil = RECOIL
-		foot.tip = heel
-	_stretch(foot, heel)
+		foot.gum.restart()
+	if foot.anchor.is_finite():
+		_pull(foot.gum, foot.anchor, heel)
 
 
-func _stretch(foot: Dictionary, to: Vector3) -> void:
-	_pull(foot.gum, foot.anchor, to)
-	if not foot.planted:
-		# The splash of the landing is still there: it leaves with the foot.
-		_pull(foot.spare, foot.anchor, to)
-
-
-## Stretch the mesh along its Z axis, from the heel to its wide end on the floor.
+## Stretch the mesh along its Z axis, from the heel to its wide end on the floor. The
+## console only changes its length (PPU 0x56c174).
 func _pull(gum: GPUParticles3D, from: Vector3, to: Vector3) -> void:
 	var axis := from - to
 	var length := axis.length()
@@ -253,6 +230,4 @@ func _pull(gum: GPUParticles3D, from: Vector3, to: Vector3) -> void:
 	axis /= length
 	var side := axis.cross(Vector3.FORWARD if absf(axis.z) < 0.9 else Vector3.RIGHT).normalized()
 	gum.global_transform = Transform3D(Basis(side, axis.cross(side), axis), to)
-	# The longer the tar, the thinner.
-	var width := lerpf(1.0, 0.7, clampf(length / SNAP, 0.0, 1.0))
-	gum.set_instance_shader_parameter("stretch", Vector3(width, width, length / GUM_LENGTH))
+	gum.set_instance_shader_parameter("stretch", Vector3(1.0, 1.0, length / GUM_LENGTH))
