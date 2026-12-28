@@ -126,12 +126,7 @@ func _setup_character_vfx(scene: Node) -> void:
 	var node: Node3D = load("res://majin_utility/character_vfx.gd").new()
 	node.name = "CharacterVfx"
 	node.effects = load(path)
-	node.ground = _character_vfx.get("ground", [])
-	var tar := StandardMaterial3D.new()
-	tar.albedo_color = Color(0.02, 0.015, 0.025)
-	tar.roughness = 0.23
-	tar.cull_mode = BaseMaterial3D.CULL_DISABLED
-	node.strand_material = tar
+	node.drip_joints = _tar_drip_bones
 	skeleton.add_child(node)
 	node.owner = scene
 

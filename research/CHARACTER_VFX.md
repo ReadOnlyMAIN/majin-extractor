@@ -16,8 +16,8 @@ The meaning of the state numbers and the code starting each effect are not decod
 
 | Effect | Content | Use in Godot |
 | --- | --- | --- |
-| 900, 901, 902 | floor puddle (ten seconds) and small popping bubbles, offset 200 cm below the joint | trail of puddles and bubbles under the listed joints, both off by default (`traces_enabled`) |
-| 139 | bundle of tar strands, stretched from a joint | its joints carry the drips (`chr300_drips*.gdshader`); the bundle itself is in `vfx/effects.tscn` |
+| 900, 901, 902 | floor puddle (ten seconds) and small popping bubbles, offset 200 cm below the joint | the bubble layer of 900 makes the small drops under the drips; the puddle layer is not shown, the captures have none that large |
+| 139 | bundle of tar strands, stretched from a joint | sticky tar between a lifted heel and the floor (`character_vfx.gd`); its joints also carry the drips (`chr300_drips*.gdshader`) |
 | others | particles of the character bank | in `vfx/effects.tscn`, started with `CharacterVfx.play()` |
 
 ## Joints of the transform nodes
@@ -43,9 +43,12 @@ pairs, not from the code.
   the sprite of effect 417 (texture 235), which has the same cycle but belongs to the tar
   on the hero. The timing, width and grey tint are fitted on the capture. The code
   starting these drips on the enemies was not found.
-- Puddle spacing and the live limit (`character_vfx.gd`).
-- The strands between feet and floor are entirely made up: no particle node of
-  the examined sequences draws them. They are off by default (`strands_enabled`).
+- The sticky tar uses the mesh, textures and tracks of effect 139. Its long axis is Z, one
+  centimetre which the game stretches; the narrow end is on the heel. Fitted on
+  `game_files/references/tar_steps_chr300_vfx.mp4`: it starts when a heel lands and again
+  when it leaves, breaks at about 0.55 m, falls and fades on the floor. The table names
+  other joints for 139; the heels come from the capture.
+- The size, pace and flattening of the drops, and the tint of the sticky tar.
 - The highlight ramp is lit by the scene lights without the console offset, and
   the exponent of the normal mapped highlight (24) is chosen.
 

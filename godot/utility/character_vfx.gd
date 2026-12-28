@@ -1,75 +1,70 @@
 extends Node3D
-## Replays the console effects of a character: tar puddles left on the floor and the
-## bubbles popping on it under its joints.
+## Replays the console effects of a character: the drops of tar under its drips, and the
+## sticky tar which stretches between a lifted heel and the floor.
 ##
-## The puddles, the bubbles and the joints carrying them come from the game files.
-## The spacing of the trail and the strands to the feet are reconstructions: the console
-## code which lays the puddles is not decoded.
+## The meshes, tracks and joints come from the game files. The console code starting them
+## is not decoded: the moments, the breaking length and the size of the drops are fitted
+## on a capture of the castle cutscene.
 
-## Horizontal travel of a joint before it leaves a new puddle, in metres.
-const STEP := 0.6
-## No new puddle within this distance of a recent one.
-const SPACING := 0.35
-## Seconds between two drops of a joint which stays in place.
-const REST := Vector2(2.5, 5.0)
-## Console puddles live ten seconds: this caps the draw calls of a running character.
-const LIMIT := 40
-const PLANTED := 0.04
-## Stretch of a strand: hidden below, broken above, in metres.
-const SLACK := 0.07
-const SNAP := 0.6
-const SETTLE := 0.3
-const RECOIL := 0.2
-const SEGMENTS := 8
-const STRANDS := 3
+## Effect of the tar stretched from a joint, and effect whose second layer is a drop.
+const GUM := 139
+const DROP := 900
+## Seconds between two drops under one joint, as long as the cycle of its drips.
+const REST := Vector2(1.8, 2.8)
+const DROP_SCALE := Vector3(1.3, 0.8, 1.3)
+const DROP_SPEED := 0.65
+## No effect on the floor further than this from the camera, in metres.
+const RANGE := 30.0
+## Height of the heel over its lowest position at which it lands, and at which it leaves.
+const PLANTED := 0.02
+const LIFTED := 0.035
+## Length at which the sticky tar breaks, in metres, and seconds it takes to fall.
+const SNAP := 0.55
+const RECOIL := 0.13
+## Length of the tar left on the floor once broken.
+const REMNANT := 0.05
+## Brings out the grey green highlights which the capture shows under the castle lights.
+const GUM_SHADE := Vector4(1.4, 1.8, 1.5, 0.9)
+## Length of the mesh of the sticky tar, which the console code stretches, in metres.
+const GUM_LENGTH := 0.01
 
 ## Scene holding every sequence of the character, one child per effect.
 @export var effects: PackedScene
-## Dictionaries with the "effect", "joint" and "offset" (cm) of each puddle source.
-@export var ground: Array = []
-## Set it before the node enters the tree. Off by default: no such trail was seen on the console enemies which were observed.
-@export var traces_enabled := false
-## Procedural threads between the feet and the floor. The game has none: off by default.
-@export var strands_enabled := false
-@export var strand_material: Material
-## Half width of a strand where it leaves the foot or the floor, in metres.
-@export var strand_width := 0.028
+## Numbers of the joints which drip.
+@export var drip_joints: Array = []
+## Drops on the floor. Set it before the node enters the tree.
+@export var drops_enabled := true
+## Sticky tar under the feet. Set it before the node enters the tree.
+@export var gum_enabled := true
 
 var _skeleton: Skeleton3D
 var _templates := {}
 var _sources: Array[Dictionary] = []
 var _feet: Array[Dictionary] = []
 var _shots: Array[Dictionary] = []
-var _mesh := ImmediateMesh.new()
-var _drawn: MeshInstance3D
 
 
 func _ready() -> void:
 	_skeleton = get_parent() as Skeleton3D
-	if not _skeleton or not effects:
-		set_process(false)
-		return
-	if traces_enabled:
-		_find_sources()
-	if strands_enabled and not ground.is_empty():
-		for bone in _foot_bones():
-			_feet.append({"bone": bone, "lowest": INF, "anchor": Vector3.INF, "recoil": 0.0,
-					"tip": Vector3.ZERO})
-		_drawn = MeshInstance3D.new()
-		_drawn.mesh = _mesh
-		_drawn.top_level = true
-		_drawn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(_drawn)
-		_drawn.global_transform = Transform3D.IDENTITY
+	if _skeleton and effects and not drip_joints.is_empty():
+		_load_templates()
+		if drops_enabled and _templates.has(DROP):
+			_create_drops()
+		if gum_enabled and _templates.has(GUM):
+			for toe in _foot_bones():
+				# The toes barely leave the floor in a walk, the heel does.
+				_feet.append({"heel": _skeleton.get_bone_parent(toe), "lowest": INF, "planted": true,
+						"anchor": Vector3.INF, "tip": Vector3.ZERO, "recoil": 0.0, "broken": true,
+						# The tar of the last step still fades when the next one starts.
+						"gum": _create_gum(), "spare": _create_gum()})
 	set_process(_is_busy())
 
 
-## Without a trail, a strand or a running sequence there is nothing to update.
+## Without feet, joints or a running sequence there is nothing to update.
 func _is_busy() -> bool:
-	return traces_enabled or strands_enabled or not _shots.is_empty()
+	return not (_feet.is_empty() and _sources.is_empty() and _shots.is_empty())
 
 
-## Build the sequences on first use: most characters on screen never play one.
 func _load_templates() -> void:
 	if not _templates.is_empty() or not effects:
 		return
@@ -81,36 +76,38 @@ func _load_templates() -> void:
 	scene.free()
 
 
-func _find_sources() -> void:
-	_load_templates()
-	for entry: Dictionary in ground:
-		var bone := _skeleton.find_bone("bone_%03d" % int(entry.joint))
-		if bone >= 0 and _templates.has(int(entry.effect)):
-			_sources.append({"bone": bone, "effect": int(entry.effect), "last": Vector3.INF,
-					"reach": absf(entry.offset[1]) / 100.0 + 0.5, "wait": randf() * REST.y,
-					"attached": _attach(int(entry.effect))})
-
-
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:
 		for template: Node in _templates.values():
 			template.free()
 
 
-## The console keeps a sequence on its joint: its short lived layers, the tar
-## bubbles, repeat there while its puddles are left along the trail.
-func _attach(effect: int) -> Node3D:
-	var node := (_templates[effect] as Node3D).duplicate() as Node3D
-	node.top_level = true
-	add_child(node)
-	for layer: GPUParticles3D in node.find_children("*", "GPUParticles3D", true, false):
-		if _is_persistent(layer):
-			layer.queue_free()
-		else:
-			layer.one_shot = false
-			layer.explosiveness = 0.0
-			layer.emitting = true
-	return node
+func _create_drops() -> void:
+	var layer: GPUParticles3D
+	for child: GPUParticles3D in (_templates[DROP] as Node).get_children():
+		if not _is_persistent(child):
+			layer = child
+	for joint in drip_joints:
+		var bone := _skeleton.find_bone("bone_%03d" % int(joint))
+		if bone < 0 or not layer:
+			continue
+		var drop := layer.duplicate() as GPUParticles3D
+		drop.top_level = true
+		drop.speed_scale = DROP_SPEED
+		add_child(drop)
+		_sources.append({"bone": bone, "drop": drop, "wait": randf() * REST.y})
+
+
+func _create_gum() -> GPUParticles3D:
+	var gum := (_templates[GUM] as Node).get_child(0).duplicate() as GPUParticles3D
+	gum.top_level = true
+	# Both ends move while the particle lives, so that it has to follow its node.
+	gum.local_coords = true
+	gum.extra_cull_margin = SNAP
+	gum.process_material = gum.process_material.duplicate()
+	(gum.process_material as ShaderMaterial).set_shader_parameter("shade", GUM_SHADE)
+	add_child(gum)
+	return gum
 
 
 func _is_persistent(layer: GPUParticles3D) -> bool:
@@ -163,15 +160,20 @@ func _process(delta: float) -> void:
 	if not _is_busy():
 		set_process(false)
 		return
-	_mesh.clear_surfaces()
-	if not is_visible_in_tree():
+	var camera := get_viewport().get_camera_3d()
+	if not is_visible_in_tree() or not camera \
+			or camera.global_position.distance_to(_skeleton.global_position) > RANGE:
 		return
 	for source in _sources:
-		var point := _bone_position(source.bone)
-		source.attached.global_position = _floor(point, source.reach)
-		_drip(source, delta)
-	if strands_enabled:
-		_stretch(delta)
+		source.wait -= delta
+		if source.wait <= 0.0:
+			source.wait = randf_range(REST.x, REST.y)
+			var point := _floor(_bone_position(source.bone)) + Vector3.UP * 0.004
+			var turn := Basis(Vector3.UP, randf() * TAU).scaled(DROP_SCALE)
+			source.drop.global_transform = Transform3D(turn, point)
+			source.drop.restart()
+	for foot in _feet:
+		_step(foot, delta)
 
 
 func _bone_position(bone: int) -> Vector3:
@@ -191,28 +193,6 @@ func _floor(point: Vector3, reach := 2.5) -> Vector3:
 	return hit.position if hit else Vector3(point.x, _skeleton.global_position.y, point.z)
 
 
-func _drip(source: Dictionary, delta: float) -> void:
-	var point := _bone_position(source.bone)
-	if source.last == Vector3.INF:
-		source.last = point
-	source.wait -= delta
-	var moved: bool = Vector2(point.x - source.last.x, point.z - source.last.z).length() > STEP
-	if not moved and source.wait > 0.0:
-		return
-	source.last = point
-	source.wait = randf_range(REST.x, REST.y)
-	var floor_point := _floor(point, source.reach)
-	for state in _shots:
-		if state.age < 3.0 and state.node.global_position.distance_to(floor_point) < SPACING:
-			return
-	if _shots.size() >= LIMIT:
-		_shots[0].node.queue_free()
-		_shots.remove_at(0)
-	# A few millimetres above the floor, and apart from each other, against z-fighting.
-	var lift := Vector3.UP * randf_range(0.004, 0.012)
-	play(source.effect, Transform3D(Basis(Vector3.UP, randf() * TAU), floor_point + lift))
-
-
 ## Extracted rigs have numbered bones: the feet are the lowest rest bone of each side.
 func _foot_bones() -> Array[int]:
 	var lowest := {}
@@ -227,95 +207,52 @@ func _foot_bones() -> Array[int]:
 	return feet
 
 
-## A foot lifting from the floor pulls tar strands until they break.
-func _stretch(delta: float) -> void:
-	var strands: Array[PackedVector3Array] = []
-	var widths: Array[float] = []
-	for foot in _feet:
-		var point := _bone_position(foot.bone)
-		var floor_point := _floor(point + Vector3.UP * 0.5)
-		var height := point.y - floor_point.y
-		foot.lowest = minf(foot.lowest, height)
-		var planted: bool = height < foot.lowest + PLANTED
-		if foot.anchor == Vector3.INF:
-			if planted:
-				foot.anchor = floor_point
-			continue
-		if planted:
-			# The tar of a resting foot settles back under it.
-			foot.anchor = foot.anchor.move_toward(floor_point, SETTLE * delta)
-		var sole := point
-		# The strands hang from the ankle down to where the foot stood.
-		var ankle := _bone_position(maxi(_skeleton.get_bone_parent(foot.bone), 0))
-		var length := Vector2(sole.x - foot.anchor.x, sole.z - foot.anchor.z).length() + maxf(height - foot.lowest, 0.0)
-		if foot.recoil == 0.0:
-			if length < SLACK:
-				continue
-			if length > SNAP:
-				foot.recoil = RECOIL
-				foot.tip = sole
-		for i in STRANDS:
-			var turn: float = TAU * i / STRANDS + foot.bone
-			var spread := Vector3(cos(turn), 0.0, sin(turn)) * 0.045
-			if foot.recoil == 0.0:
-				var thin := 1.0 - 0.75 * clampf(length / SNAP, 0.0, 1.0)
-				var top := ankle.lerp(sole, float(i) / STRANDS)
-				strands.append(_curve(top, foot.anchor + spread, 0.06 * (i + 1) * length, floor_point.y))
-				widths.append(thin)
-			else:
-				# Both halves of a broken strand shrink toward their end.
-				var rest: float = foot.recoil / RECOIL
-				var middle: Vector3 = (foot.tip + foot.anchor) * 0.5
-				var low: Vector3 = foot.anchor + spread
-				var high := ankle.lerp(sole, float(i) / STRANDS)
-				strands.append(_curve(low, low.lerp(middle, rest), 0.0, floor_point.y))
-				widths.append(0.6 * rest)
-				strands.append(_curve(high, high.lerp(middle, rest), 0.0, floor_point.y))
-				widths.append(0.6 * rest)
+## The tar splashes around a landing heel, then stretches from the leaving one until it
+## breaks and falls. What is left on the floor fades with the age of the particle.
+func _step(foot: Dictionary, delta: float) -> void:
+	var heel := _bone_position(foot.heel)
+	var floor_point := _floor(heel + Vector3.UP * 0.5)
+	var height := heel.y - floor_point.y
+	foot.lowest = minf(foot.lowest, height)
+	height -= foot.lowest
+	if (not foot.planted and height < PLANTED) or (foot.planted and height > LIFTED):
+		foot.planted = not foot.planted
+		var fresh: GPUParticles3D = foot.spare
+		foot.spare = foot.gum
+		foot.gum = fresh
+		foot.anchor = floor_point
+		foot.broken = false
+		foot.recoil = 0.0
+		fresh.restart()
+	if foot.broken:
 		if foot.recoil > 0.0:
-			foot.recoil -= delta
-			if foot.recoil <= 0.0:
-				foot.anchor = Vector3.INF
-				foot.recoil = 0.0
-	var camera := get_viewport().get_camera_3d()
-	if strands.is_empty() or not camera:
+			foot.recoil = maxf(foot.recoil - delta, 0.0)
+			var rest: Vector3 = foot.anchor + Vector3.UP * REMNANT
+			_stretch(foot, rest.lerp(foot.tip, foot.recoil / RECOIL))
 		return
-	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, strand_material)
-	for i in strands.size():
-		_ribbon(strands[i], widths[i], camera.global_position)
-	_mesh.surface_end()
+	if heel.distance_to(foot.anchor) > SNAP:
+		foot.broken = true
+		foot.recoil = RECOIL
+		foot.tip = heel
+	_stretch(foot, heel)
 
 
-func _curve(from: Vector3, to: Vector3, sag: float, floor_height: float) -> PackedVector3Array:
-	var points := PackedVector3Array()
-	for i in SEGMENTS + 1:
-		var t := float(i) / SEGMENTS
-		var point := from.lerp(to, t) + Vector3.DOWN * sag * sin(PI * t)
-		point.y = maxf(point.y, floor_height + 0.006)
-		points.append(point)
-	return points
+func _stretch(foot: Dictionary, to: Vector3) -> void:
+	_pull(foot.gum, foot.anchor, to)
+	if not foot.planted:
+		# The splash of the landing is still there: it leaves with the foot.
+		_pull(foot.spare, foot.anchor, to)
 
 
-## Camera facing tube silhouette, thick at both ends and thin in the middle.
-func _ribbon(points: PackedVector3Array, width: float, eye: Vector3) -> void:
-	var left := PackedVector3Array()
-	var right := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var sides := PackedVector3Array()
-	for i in points.size():
-		var along := points[mini(i + 1, points.size() - 1)] - points[maxi(i - 1, 0)]
-		var view := (eye - points[i]).normalized()
-		var side := along.cross(view).normalized()
-		var end := absf(2.0 * i / (points.size() - 1) - 1.0)
-		var half := strand_width * width * (0.35 + 0.65 * end * end * end)
-		left.append(points[i] - side * half)
-		right.append(points[i] + side * half)
-		sides.append(side)
-		normals.append(view)
-	for i in points.size() - 1:
-		for corner: Array in [[left, i, -1.0], [right, i, 1.0], [right, i + 1, 1.0],
-				[left, i, -1.0], [right, i + 1, 1.0], [left, i + 1, -1.0]]:
-			var index: int = corner[1]
-			# Normals lean to the edges so that the flat ribbon shades like a wet thread.
-			_mesh.surface_set_normal((normals[index] + sides[index] * corner[2]).normalized())
-			_mesh.surface_add_vertex(corner[0][index])
+## Stretch the mesh along its Z axis, from the heel to its wide end on the floor.
+func _pull(gum: GPUParticles3D, from: Vector3, to: Vector3) -> void:
+	var axis := from - to
+	var length := axis.length()
+	if length < 0.001:
+		return
+	axis /= length
+	var side := axis.cross(Vector3.FORWARD if absf(axis.z) < 0.9 else Vector3.RIGHT).normalized()
+	gum.global_transform = Transform3D(Basis(side, axis.cross(side), axis), to)
+	# The longer the tar, the thinner.
+	var width := lerpf(1.0, 0.7, clampf(length / SNAP, 0.0, 1.0))
+	gum.set_instance_shader_parameter("stretch", Vector3(width, width, length / GUM_LENGTH))

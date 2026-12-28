@@ -20,6 +20,7 @@ uniform vec2 heading_range;
 uniform int direction_mode; // 0 radial, 1 independent, 2 relative, 3 forward
 uniform vec3 pivot; // node origin, for meshes authored away from their emitter
 uniform bool centred; // centre the spawn sector on the emitter
+uniform vec4 shade = vec4(1.0); // multiplies the colour tracks
 uniform bool streak; // give the velocity to the draw shader in place of the basis
 // Looping particles repeat these ticks until interp_to_end is raised, then play the tail.
 uniform bool persistent;
@@ -135,7 +136,7 @@ void start() {
 		TRANSFORM[0].xyz = velocity;
 	}
 	USERDATA1 = vec4(velocity, 0.0);
-	COLOR = vec4(1.0);
+	COLOR = shade;
 	CUSTOM = vec4(-wait, persistent ? float(duration) : draw_life(id, duration, lifetime), float(id), 0.0);
 }
 
