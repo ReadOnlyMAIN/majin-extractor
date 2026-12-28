@@ -18,6 +18,7 @@ except ImportError:
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DDM_CONVERTER = PROJECT_ROOT / "tools/conversion/ddm_to_3d.py"
 HSC_CONVERTER = PROJECT_ROOT / "tools/conversion/hsc_to_foliage.py"
+DEFAULT_VFX_BANKS = PROJECT_ROOT / "game_files/package/PS3_GAME/USRDIR/finalizedPS3/KB/vfx"
 
 
 def kb_root_for(source: Path) -> Path:
@@ -53,6 +54,25 @@ def run(command: list[str], *, dry_run: bool) -> None:
         subprocess.run(command, cwd=PROJECT_ROOT, check=True)
 
 
+def export_vfx(name: str, kb_root: Path, banks: Path, output_folder: Path, godot: str | None) -> None:
+    """Add the console effects of a character which has an effect table."""
+    if not (kb_root / "effect" / name).is_file():
+        return
+    if str(PROJECT_ROOT) not in sys.path:
+        sys.path.insert(0, str(PROJECT_ROOT))
+    from tools.conversion.character_vfx import write_character_vfx
+    from tools.export.targets.godot import find_godot
+
+    godot = godot or find_godot()
+    if not (banks / "kb_common.vpc").is_file() or not godot:
+        print(f"{name}: effects skipped, the disc banks or a Godot executable are missing.")
+        return
+    report = write_character_vfx(name, kb_root, banks, output_folder, godot)
+    print(f"{name}: exported {len(report['effects'])} effects.")
+    for number, reason in report["unsupported"].items():
+        print(f"{name}: effect {number} not exported: {reason}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Export an extracted KB folder to GLB and Godot resources."
@@ -69,6 +89,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--animations", default="all",
                         help="all, none, or comma-separated animation names/globs/segment indices")
     parser.add_argument("--ik", choices=("bake", "off"), default="bake")
+    parser.add_argument("--vfx-banks", type=Path, default=DEFAULT_VFX_BANKS,
+                        help="Disc folder holding kb_common.vpc, for the effects of characters")
+    parser.add_argument("--godot", help="Godot executable baking the effects of characters")
     args = parser.parse_args(argv)
 
     source = args.source.resolve()
@@ -120,6 +143,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.godot_project and not args.dry_run:
             for glb in sorted((output_folder.parent / folder.name).rglob('*.glb')):
                 apply_scene_import_preset(glb, args.godot_project)
+
+    if source.parent.name == "chara" and not player_family and not args.dry_run:
+        export_vfx(source.name, kb_root, args.vfx_banks, output_folder, args.godot)
 
     if player_family:
         scene = output_folder.parent / f"{player_family}.tscn"

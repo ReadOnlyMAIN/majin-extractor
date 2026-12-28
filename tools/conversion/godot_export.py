@@ -252,7 +252,7 @@ def write_godot_utility(destination, overwrite=True):
         (PLAYER_DARKNESS_SHADER_FILE_NAME, PLAYER_DARKNESS_SHADER),
         (SPRING_COLLISION_SCRIPT_FILE_NAME, SPRING_COLLISION_SCRIPT),
         *((name, (Path(__file__).resolve().parents[2] / "godot/utility" / name).read_text())
-          for name in ("chr300_tar.gdshader", "tar_surface.gdshaderinc", "chr300_eye.gdshader", "chr300_drips.gdshader", "majin_water.gdshader", "majin_water_area.gd")),
+          for name in ("chr300_tar.gdshader", "tar_surface.gdshaderinc", "chr300_eye.gdshader", "chr300_drips.gdshader", "chr300_drips_process.gdshader", "majin_water.gdshader", "majin_water_area.gd", "character_vfx.gd")),
         ("mod_tentacle.gd", (Path(__file__).resolve().parents[2] / "godot/utility/mod_tentacle.gd").read_text()),
         ("cloth_constraints.gd", (Path(__file__).resolve().parents[2] / "godot/utility/cloth_constraints.gd").read_text()),
     ):

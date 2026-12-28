@@ -4,8 +4,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tools.conversion.chr300_vfx import drip_bones, drip_curve, eye_layers
+from tools.conversion.character_vfx import attachments
+from tools.conversion.chr300_vfx import eye_layers
 from tools.conversion.godot_export import write_godot_material_assets
+from tools.conversion.map_vfx import surface_textures
 from tools.conversion.menu_effects import SOURCE
 
 KB = Path("game_files/decompressed/KB")
@@ -28,17 +30,26 @@ class Chr300VfxTests(unittest.TestCase):
             self.assertNotIn("env_sphere_texture", tar["uniforms"])
             self.assertEqual(tar["vectors"]["mat_param1"], [0.5, 0, 1, -1])
 
+    def test_surface_textures_need_their_enable_byte(self):
+        raw = bytearray(276)
+        raw[240:242] = 1, 10
+        slots = {"1": 69, "10": 77}
+        self.assertEqual(surface_textures(raw, slots), dict(highlight=None, normal=None))
+        raw[269], raw[274] = 3, 2
+        self.assertEqual(surface_textures(raw, slots), dict(highlight=77, normal=69))
+
     def test_missing_attachments_are_rejected(self):
         with self.assertRaises(ValueError):
-            drip_bones(bytes(128))
+            attachments(bytes(128))
 
     @unittest.skipUnless((KB / "effect/chr300").is_file() and (SOURCE / "kb_common.vpc").is_file()
                          and (KB / "vfx/kb_enm300.resource_5e36d32b").is_file(), "Local PS3 assets required")
     def test_local_effects(self):
-        self.assertEqual(drip_bones((KB / "effect/chr300").read_bytes()), [2, 230, 64, 66, 110])
+        records = attachments((KB / "effect/chr300").read_bytes())
+        self.assertEqual([r["joint"] for r in records if r["effect"] == 139], [2, 230, 64, 66, 110])
+        self.assertEqual([r["joint"] for r in records if r["effect"] in (900, 901)],
+                         [220, 64, 2, 65, 67, 210, 206, 217, 208])
+        self.assertEqual({tuple(r["offset"]) for r in records if r["effect"] == 900}, {(0, -200, 0)})
         layers = eye_layers((KB / "vfx/kb_enm300.resource_5e36d32b").read_bytes())
         self.assertEqual(layers.getpixel((3, 0)), (50, 40, 200, 221))
         self.assertEqual(layers.getpixel((3, 1)), (60, 0, 10, 221))
-        keys = drip_curve((SOURCE / "kb_common.vpc").read_bytes())
-        self.assertEqual(keys.getpixel((12, 0)), (120, 120, 120, 255))
-        self.assertEqual(keys.getpixel((65, 0))[3], 0)

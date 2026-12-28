@@ -70,10 +70,16 @@ class CastleTest(unittest.TestCase):
             self.assertEqual(payload["groups"][2]["effects"], [1782, 1827, 1828, 1831])
             skipped = []
             items = list(layers(payload, skipped))
-            self.assertEqual(len(items), 173)
-            self.assertEqual(sum(layer["count"] for layer in items), 819)
-            self.assertEqual(sorted(s["reason"] for s in skipped),
-                             ["never emits"])
+            self.assertEqual(len(items), 174)
+            self.assertEqual(sum(layer["count"] for layer in items), 831)
+            self.assertEqual(skipped, [])
+            # The drops from the ceiling splash where they end.
+            splash = next(a for a in items if a["effect"] == 1828 and a["node"] == 5)
+            self.assertEqual((splash["parent"]["seed_node"], splash["parent"]["at_death"]), (3, True))
+            # A child emitter runs in step with its parent, long enough for both lives.
+            drop = next(a for a in items if a["effect"] == 1828 and a["node"] == 3)
+            self.assertEqual((splash["period"], splash["count"]), (drop["period"], drop["count"]))
+            self.assertGreaterEqual(splash["period"], drop["life"] + splash["life"])
             haze = [layer for layer in items if layer["distort"]]
             # Both torch sequences offset the screen with their radial gradient.
             self.assertEqual((len(haze), {layer["texture"] for layer in haze}), (11, {3}))
@@ -140,15 +146,13 @@ class CastleTest(unittest.TestCase):
                              (51, 32, puddle["position"]))
             # Meshes in map coordinates get their node origin back onto the geometry.
             moved = 0
-            for layer in items:
+            # Point sprites are not placed: they are born around the player.
+            for layer in [a for a in items if a["kind"] != 4]:
                 place(layer, layer["keys"], payload["models"], payload["morph_pairs"])
-                if any(layer["pivot"]) and layer["kind"] != 4:
+                if any(layer["pivot"]):
                     moved += 1
                     self.assertTrue(all(a < 0 < b for a, b in zip(layer["low"], layer["high"])))
             self.assertEqual(moved, 8)
-            # Point sprites carry their emitter offset into camera space.
-            glint = next(a for a in items if a["kind"] == 4)
-            self.assertEqual(glint["pivot"], [0, 0, -3])
             # A torch flame keeps its emitter as origin, inside a box of its own size.
             self.assertEqual(flame["pivot"], [0, 0, 0])
             self.assertLess(max(b - a for a, b in zip(flame["low"], flame["high"])), 2)
@@ -168,7 +172,8 @@ class CastleTest(unittest.TestCase):
         original = ('[gd_scene format=3]\n[node name="CastleOpening" type="Node3D"]\n'
                     '[node name="Map513" type="Node3D" parent="."]\n'
                     '[node name="Architecture" parent="Map513" instance=ExtResource("1_map")]\n'
-                    '[node name="WallsAndFloor" type="StaticBody3D" parent="Map513"]\n')
+                    '[node name="WallsAndFloor" type="StaticBody3D" parent="Map513"]\n'
+                    '[node name="Player" parent="." instance=ExtResource("3_player")]\n')
         with tempfile.TemporaryDirectory() as folder:
             project = Path(folder)
             (project / scene).parent.mkdir(parents=True)
@@ -181,4 +186,10 @@ class CastleTest(unittest.TestCase):
             for key, data in results[0].items():
                 self.assertTrue(data == results[1][key], str(key))
             self.assertEqual(results[1][scene].count(b'name="MapEffects"'), 1)
+            self.assertEqual(results[1][scene].count(b'name="PlayerEffects" parent="Player"'), 1)
             self.assertIn(CASTLE.target / "tracks.res", results[1])
+            self.assertIn(b"local_coords = false", results[1][CASTLE.target / "player_effects.tscn"])
+            self.assertNotIn(b"Effect1542", results[1][CASTLE.target / "effects.tscn"])
+            for path in ("effects.tscn", "player_effects.tscn", "water_splash/effects.tscn"):
+                self.assertNotIn(b"MultiMesh", results[1][CASTLE.target / path])
+                self.assertIn(b'type="GPUParticles3D"', results[1][CASTLE.target / path])

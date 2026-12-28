@@ -31,6 +31,7 @@ var _ik_target_orientation := "none"
 var _model_scale := 1.0
 var _cloth_surfaces: Array = []
 var _tar_drip_bones: Array = []
+var _character_vfx: Dictionary = {}
 var _spring_bone_chains: Array = []
 var _spring_bone_collisions: Array = []
 
@@ -46,6 +47,8 @@ func _post_import(scene: Node) -> Object:
 	_setup_spring_bones(scene)
 	_setup_tentacles(scene)
 	_setup_chr300_effects(scene)
+	_setup_tar_drips(scene)
+	_setup_character_vfx(scene)
 	if get_source_file().contains("/chara/"):
 		_use_dynamic_gi(scene)
 	if _asset_kind == "instance":
@@ -73,18 +76,64 @@ func _setup_chr300_effects(scene: Node) -> void:
 	var eye := _attach_effect(scene, skeleton, 220, "HelmetSocket", "EyeFlare", load(path), Vector2.ONE * 21.0)
 	# Socket center in the helmet bone's local frame, in source centimeters.
 	eye.position = Vector3(11.2, -3.2, 4.8) * _model_scale
-	if _tar_drip_bones.is_empty():
+
+
+## Hanging tar of effect 139, on the joints named by the effect table.
+func _setup_tar_drips(scene: Node) -> void:
+	var path := get_source_file().get_base_dir().path_join("materials/drips.tres")
+	var skeleton := _find_skeleton(scene)
+	if _tar_drip_bones.is_empty() or not skeleton or not ResourceLoader.exists(path):
 		return
-	var material := load(path.get_base_dir().path_join("drips.tres")) as ShaderMaterial
+	var process := ShaderMaterial.new()
+	process.shader = load("res://majin_utility/chr300_drips_process.gdshader")
+	var quad := QuadMesh.new()
+	quad.material = load(path)
 	for id in _tar_drip_bones:
 		var bone := int(id)
 		if skeleton.find_bone("bone_%03d" % bone) < 0:
-			push_warning("Missing CHR300 drip bone %d" % bone)
+			push_warning("Missing tar drip bone %d" % bone)
 			continue
-		var size := Vector2(9, 96) if bone == 2 else Vector2(6, 74)
-		var drip := _attach_effect(scene, skeleton, bone, "TarSource%d" % bone, "TarDrips", material, size)
-		drip.extra_cull_margin = size.y * _model_scale
-		drip.set_instance_shader_parameter("phase", fposmod(bone * 0.618034, 1.0))
+		var mount := BoneAttachment3D.new()
+		mount.name = "TarSource%d" % bone
+		skeleton.add_child(mount)
+		mount.owner = scene
+		mount.bone_name = "bone_%03d" % bone
+		var drips := GPUParticles3D.new()
+		drips.name = "TarDrips"
+		drips.amount = 3
+		drips.lifetime = 2.2
+		drips.explosiveness = 1.0
+		drips.fixed_fps = 0
+		# A falling strand no longer follows its joint.
+		drips.local_coords = false
+		# Keep the joints out of step.
+		drips.preprocess = 2.2 * fposmod(bone * 0.618034, 1.0)
+		drips.visibility_aabb = AABB(-Vector3.ONE * 2.5, Vector3.ONE * 5.0)
+		drips.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		drips.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		drips.process_material = process
+		drips.draw_pass_1 = quad
+		mount.add_child(drips)
+		drips.owner = scene
+
+
+## Console sequences of the character, replayed at run time.
+func _setup_character_vfx(scene: Node) -> void:
+	var path := get_source_file().get_base_dir().path_join("vfx/effects.tscn")
+	var skeleton := _find_skeleton(scene)
+	if _character_vfx.is_empty() or not skeleton or not ResourceLoader.exists(path):
+		return
+	var node: Node3D = load("res://majin_utility/character_vfx.gd").new()
+	node.name = "CharacterVfx"
+	node.effects = load(path)
+	node.ground = _character_vfx.get("ground", [])
+	var tar := StandardMaterial3D.new()
+	tar.albedo_color = Color(0.02, 0.015, 0.025)
+	tar.roughness = 0.23
+	tar.cull_mode = BaseMaterial3D.CULL_DISABLED
+	node.strand_material = tar
+	skeleton.add_child(node)
+	node.owner = scene
 
 
 func _attach_effect(scene: Node, skeleton: Skeleton3D, bone: int, mount_name: String,
@@ -405,6 +454,7 @@ func _load_bindings() -> Dictionary:
 	_ik_target_orientation = "none"
 	_cloth_surfaces = []
 	_tar_drip_bones = []
+	_character_vfx = {}
 	_spring_bone_chains = []
 	_spring_bone_collisions = []
 	var result := {}
@@ -427,6 +477,7 @@ func _load_bindings() -> Dictionary:
 		_model_scale = 1.0
 	_ik_target_orientation = data.get("ik_target_orientation", "none")
 	_tar_drip_bones = data.get("tar_drip_bones", [])
+	_character_vfx = data.get("vfx", {})
 	_cloth_surfaces = data.get("cloth_surfaces", [])
 	_spring_bone_chains = data.get("spring_bone_chains", [])
 	_spring_bone_collisions = data.get("spring_bone_collisions", [])

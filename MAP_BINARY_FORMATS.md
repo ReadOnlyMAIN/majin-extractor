@@ -189,8 +189,8 @@ instanciées. Les 332 lignes ont `isPerVertex=1` et `isCullByDistance=1`.
 66 placements de `ins109` utilisent 10 000 unités. Les `GroupID` varient et
 doivent probablement permettre l'activation ou le culling groupé.
 
-Pour une reconstruction Godot fidèle, `_ins` devra devenir un ou plusieurs
-`MultiMeshInstance3D`, avec les transforms converties dans le même repère et à
+Pour une reconstruction Godot fidèle, `_ins` devra devenir des
+`MeshInstance3D` partageant le même mesh (pas de `MultiMesh` dans ce projet), avec les transforms converties dans le même repère et à
 la même échelle (`0.01`) que le DDM de la map.
 
 ## MVN `_R0` : navigation et connexions
@@ -384,7 +384,7 @@ map102_battle* / map102_path (DAB + PVN)
 1. Écrire un lecteur CGB minimal et visualiser `_hit` et `_cam` superposés au
    DDM pour confirmer leurs usages et le changement de repère.
 2. Convertir HSC `_ins` en données structurées, puis instancier `ins107..111`
-   avec un `MultiMesh` plutôt que de fusionner 332 copies de géométrie.
+   avec des `MeshInstance3D` partageant leur mesh plutôt que de fusionner 332 copies de géométrie.
 3. Visualiser les points, normales et liens MVN afin de confirmer la topologie
    de navigation avant toute génération de `NavigationMesh`.
 4. Comparer les 16 sections EPM sur plusieurs maps, en faisant varier une

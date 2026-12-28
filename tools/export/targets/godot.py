@@ -92,6 +92,8 @@ class GodotProject(Target):
             job.python(
                 "tools.conversion.export_folder_to_godot", folder, "--godot-project", project,
                 "--animations", "all" if job.flag("animations") else "none",
+                "--vfx-banks", job.kb / "vfx",
+                *(["--godot", job.options["godot"]] if job.options.get("godot") else []),
                 label=folder.name,
             )
 

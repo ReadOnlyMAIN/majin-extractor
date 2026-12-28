@@ -5,8 +5,14 @@ suit désormais la sémantique lue dans l'EBOOT : émission, vitesse, gravité,
 blend, forme d'émetteur, orientation. Détails et limites :
 [MAP513_VFX.md](research/MAP513_VFX.md). Export installé dans `majin-godot`.
 
-Restent ouverts : sous-émetteurs, distorsion écran, collisions, canaux
-dynamiques 2 à 7, validation sur une deuxième map, comparaison en jeu.
+Depuis le 2026-12-28, chaque couche est un `GPUParticles3D` (jamais de `MultiMesh`) et
+les émissions à la mort d'un parent sont converties. Effets des personnages :
+[CHARACTER_VFX.md](research/CHARACTER_VFX.md). Ces changements sont installés dans
+`majin-godot`.
+
+Restent ouverts : émissions pendant la vie d'un parent, collisions, canaux
+dynamiques 2 à 7, modes de répétition des textures, code qui déclenche les gouttes
+de chr300, validation sur une deuxième map, comparaison en jeu.
 
 # Reprise — animations génériques et IK (2026-10-27)
 

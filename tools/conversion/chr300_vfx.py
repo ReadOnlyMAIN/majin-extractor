@@ -1,5 +1,4 @@
-"""Decode the CHR300 helmet flare and hanging tar from the local PS3 banks."""
-import json
+"""Decode the CHR300 helmet flare and the hanging tar from the local PS3 banks."""
 import struct
 
 from PIL import Image
@@ -36,54 +35,41 @@ def eye_layers(bank):
     return Image.frombytes("RGBA", (61, 2), data[start:end - 4])
 
 
-def drip_bones(data):
-    """Match the typed effect and joint fields in the CHR300 SME records."""
-    field = bytes.fromhex("cefdd5b6 008b 1a1dec49")
-    result = []
-    offset = data.find(field)
-    while offset >= 0:
-        result.append(struct.unpack_from(">H", data, offset + len(field))[0])
-        offset = data.find(field, offset + len(field))
-    if len(result) != 5 or len(set(result)) != 5:
-        raise ValueError("Unexpected CHR300 drip attachments")
-    return result
+def _write_material(destination, name, images):
+    paths = {}
+    (destination / "textures").mkdir(parents=True, exist_ok=True)
+    (destination / "materials").mkdir(parents=True, exist_ok=True)
+    for key, image in images.items():
+        paths[key] = f"textures/{name}_{key}.png"
+        path = destination / paths[key]
+        image.save(path)
+        configure_texture_import(path, {
+            "compress/mode": "0", "compress/normal_map": "2",
+            "detect_3d/compress_to": "0", "process/fix_alpha_border": "false",
+            "mipmaps/generate": "true" if image.height > 2 else "false",
+        })
+    _write_shader_material(destination / f"materials/{name}.tres",
+                           f"{GODOT_UTILITY_DIR}/chr300_{name}.gdshader", paths, {}, {})
 
 
-def drip_curve(bank):
-    data = sequence(bank, 139)
-    start = struct.unpack_from(">I", data, 0x9C)[0] + 20
-    keys = data[start:start + 66 * 4]
-    if len(keys) != 264 or keys[::4] != bytes([120]) * 66:
-        raise ValueError("Unexpected CHR300 drip key layout")
-    return Image.frombytes("RGBA", (66, 1), keys)
-
-
-def write_vfx(kb, common, destination):
+def write_eye(kb, common, destination):
+    """Write the helmet flare of CHR300."""
     local = (kb / "vfx/kb_enm300.resource_5e36d32b").read_bytes()
     bank = (common / "kb_common.vpc").read_bytes()
-    textures, effects = texture_index(bank)
-    if effects.get(139) != [70, 132]:
-        raise ValueError("Unexpected CHR300 drip textures")
+    textures, _ = texture_index(bank)
     pixels = (common / "kb_common.vtg").read_bytes()
-    bones = drip_bones((kb / "effect/chr300").read_bytes())
-    for name, images in (
-        ("eye", {"flare": decode(pixels, textures[3]), "layers": eye_layers(local)}),
-        ("drips", {"strand": decode(pixels, textures[70]), "strand_normal": decode(pixels, textures[132]),
-                   "curve": drip_curve(bank)}),
-    ):
-        paths = {}
-        for key, image in images.items():
-            paths[key] = f"textures/{name}_{key}.png"
-            path = destination / paths[key]
-            image.save(path)
-            configure_texture_import(path, {
-                "compress/mode": "0", "compress/normal_map": "2",
-                "detect_3d/compress_to": "0", "process/fix_alpha_border": "false",
-                "mipmaps/generate": "true" if image.height > 2 else "false",
-            })
-        _write_shader_material(destination / f"materials/{name}.tres",
-                               f"{GODOT_UTILITY_DIR}/chr300_{name}.gdshader", paths, {}, {})
-    path = destination / "materials/material_bindings.json"
-    manifest = json.loads(path.read_text())
-    manifest["tar_drip_bones"] = bones
-    path.write_text(json.dumps(manifest, indent=2) + "\n")
+    _write_material(destination, "eye", {"flare": decode(pixels, textures[3]), "layers": eye_layers(local)})
+
+
+def write_drips(common, destination):
+    """Write the hanging tar material shared by the tar enemies.
+
+    Effect 139 names the joints. The strand itself is the sprite of effect 417, which has
+    the outline of the drips seen on the console.
+    """
+    bank = (common / "kb_common.vpc").read_bytes()
+    textures, effects = texture_index(bank)
+    if effects.get(417) != [235]:
+        raise ValueError("Unexpected tar strand texture")
+    pixels = (common / "kb_common.vtg").read_bytes()
+    _write_material(destination, "drips", {"strand": decode(pixels, textures[235])})

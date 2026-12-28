@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 
+from tools.conversion.character_vfx import write_character_vfx
 from tools.conversion.godot_export import write_godot_utility
 from tools.conversion.motion.godot import _write_import_parameters, apply_scene_import_preset
 from tools.conversion.tar_assets import write_tar_globals
@@ -21,7 +22,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def build_character(name, archive, elf, decoded, project):
+def build_character(name, archive, elf, decoded, project, godot):
     with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor() as pool:
         extract_pak(archive, Path(work), pool, quiet=True)
         kb = Path(work) / "KB"
@@ -35,9 +36,11 @@ def build_character(name, archive, elf, decoded, project):
             "--scale", "0.01", "--texture-root", str(kb), "--animations", "all",
             "--ik", "bake", "--ps3-elf", str(elf),
         ], cwd=ROOT, check=True)
-        if name == "chr300":
-            from tools.conversion.chr300_vfx import write_vfx
-            write_vfx(kb, archive.parent.parent / "vfx", destination)
+        banks = archive.parent.parent / "vfx"
+        vfx = write_character_vfx(name, kb, banks, destination, godot)
+        if vfx:
+            for number, reason in vfx["unsupported"].items():
+                print(f"{name}: effect {number} not exported: {reason}")
         report = destination / (name + ".motion.json")
         data = json.loads(report.read_text())
         if not data.get("mod_tentacle") or not data["segments"]:
@@ -96,7 +99,7 @@ def main():
         bindings["source_archive"] = dict(name=static.name, sha256=digest(static))
         (decoded / "tar_globals/bindings.json").write_text(json.dumps(bindings, indent=2) + "\n")
         for name in names:
-            build_character(name, args.packages / (name + ".pak"), args.elf.resolve(), decoded, project)
+            build_character(name, args.packages / (name + ".pak"), args.elf.resolve(), decoded, project, args.godot)
         write_godot_utility(staging / "majin_utility")
         if not (project / "project.godot").exists():
             (staging / "project.godot").write_text(

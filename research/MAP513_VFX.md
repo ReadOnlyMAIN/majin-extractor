@@ -114,7 +114,7 @@ result. No multiplier raises the opacity of the smoke.
 | Dynamics channels 3 to 5 | Rotation of the velocity when byte 102 is 1 (0x563700) | no: byte 102 is zero in the checked mesh and smoke nodes |
 | Dynamics channels 6 and 7 | Inputs of a child emission (0x5636e0) | no: zero here |
 | Appearance channels 11 and 12 | Scroll of a third mesh texture (0x57c290), a normal map slot empty here | no |
-| Appearance channel 18 | Second `cRatio` value, only uploaded for modes 2 and 4 | no |
+| Appearance channel 18 | Second `cRatio` value, only uploaded for modes 2 and 4 | mode 2 only |
 | Node type 10 | Sequence header without children | not needed to draw |
 | Node type 17 (1831) | Childless logic node, not identified | no |
 
@@ -129,12 +129,30 @@ the engine id n. `cRatio` is filled by PPU 0x592bc0 from byte 273 of the node.
 | 1 | `mix(tex0(uv0), tex1(uv1), channel 17)` | ground mist (1717) |
 | 2 | screen offset | heat haze |
 | 3 | `tex0(uv0 + (n.bg - 0.5) * channel 17)`, alpha times `n.a`, `n = tex1(uv1)` | tar stream and foam |
+| 4 | same programs as 3 (PPU 0x57b03c), but the normal map is offset by channel 18 instead of 17 (PPU 0x592de8) | hanging tar strands |
+
+In modes 3 and 4 the lit program (engine 64) also moves the normal map by the same
+offsets. Channels 11 and 12 scroll the normal map alone: read at PPU 0x57c284, not
+followed through the vertex program.
+
+On a mesh which does not sample the screen, byte 273 = 2 blends the colours of
+`tex0` and `tex1` by channel 17 and their alphas by channel 18 (PPU 0x592f6c).
+The draw routine (PPU 0x57ae94 onwards) then adds textures to these programs:
+
+| Byte | Texture slot | Effect |
+| --- | --- | --- |
+| 269 | 241 | highlight ramp added to the colour, indexed by surface and light; values 1 and 3 to 5 also need a run time flag |
+| 271 | 242 | multiplying ramp, not converted |
+| 274 | 240 | lit program with a normal map (PPU 0x566f3c) |
+
+A slot without its enable byte holds a stale value.
 
 `uv0` adds channels 7 and minus 8 to the mesh UVs, `uv1` channels 9 and minus
 10 (PPU 0x57c120). Byte 32 is not a lighting flag: it selects the programs that
 fade against the depth buffer, over the distance given in the depth fade section
-above. None of these programs lights the particles; the lit
+above. The programs above do not light the particles; the lit
 variant used for alpha blended matter stands in for the console's colour tint.
+Meshes with a highlight or a normal map use the `gloss` variant.
 
 ## Node origins and boxes
 
@@ -142,7 +160,7 @@ The source places emitters, not editor nodes. The converter puts each `Effect`
 node in the middle of its layers. A layer keeps its emitter position, except
 for meshes authored away from it (puddles and water): their node moves onto the
 geometry and the `pivot` uniform compensates, so the drawing does not change.
-Each `MultiMesh` has a `custom_aabb` computed from the emitter ranges, the
+Each layer has a visibility box computed from the emitter ranges, the
 travel and gravity tracks and the drawn geometry. Godot reads it both for
 culling and for the editor selection box. Point sprite layers cover their whole
 placement group because the camera carries them.
@@ -221,13 +239,17 @@ The tar of sequences 1689 and 1690 combines streams on two crossed quads
 | 0x560564 | Byte 65 set to 1 ties a child emission to the death of its parent. Otherwise the child stops once the parent has less life left than the child lasts |
 
 Mode 3 keeps both widths of the crossed quads equal. A child whose particles
-are all born with the parent is replayed by timing it with the parent seed and
-starting it at the parent spawn point. Other child emissions are skipped. The
+are all born with the parent, or at its death, shares the seed, the schedule and the
+visibility box of the parent emitter and replays its birth. At a death it starts where
+the parent ended: the ceiling drops (1828) splash on the water this way. Children
+emitted over the life of a parent are skipped. The
 random negation of mesh rotations was not decoded and is not applied. The tar
 has not been compared with a game capture.
 
-The converter bakes five RGBAH texels per tick and a stateless MultiMesh
-shader replays them without a per-frame script.
+The converter bakes six RGBAH texels per tick. Each layer is a `GPUParticles3D`:
+`map_particles.gdshader` gives birth to the particles and moves them in world space,
+`map_vfx.gdshader` draws them from `INSTANCE_CUSTOM`. Single looping meshes which never
+move are plain `MeshInstance3D` nodes. `MultiMesh` is never used.
 
 Byte 23 is the draw pass (PPU 0x5785f8) and becomes the material render
 priority. Additive layers reproduce the sRGB sum of the console over black.
@@ -243,8 +265,8 @@ reference capture. They have not been compared with a running emulator.
 - Inferred: 30 ticks per second, the spherical axis order, the velocity
   alignment of byte 86, flipbooks spread over the lifetime and the camera space
   of point sprites.
-- Not converted: particles emitted over the life or at the death of other
-  particles, bounce and collision, dynamics
+- Not converted: particles emitted over the life of other particles, texture
+  wrap modes (bytes 248 to 253), bounce and collision, dynamics
   channels 2 to 7, type 17 logic, birth values of type 4,
   the velocity and emitter variants of the sprite builder, and area activation.
 - The random generator differs, so individual particles do not match.

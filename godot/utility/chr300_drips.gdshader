@@ -1,40 +1,33 @@
 shader_type spatial;
-render_mode cull_disabled, depth_draw_never;
+render_mode skip_vertex_transform, cull_disabled, depth_draw_never;
+// Draws the strands moved by chr300_drips_process.gdshader, on a 1 x 1 quad.
 
-uniform sampler2D strand : source_color, repeat_enable, filter_linear_mipmap;
-uniform sampler2D strand_normal : repeat_enable, filter_linear_mipmap;
-uniform sampler2D curve : repeat_disable, filter_nearest;
-instance uniform float phase = 0.0;
-varying float frame;
+uniform sampler2D strand : source_color, repeat_disable, filter_linear_mipmap;
+uniform float width = 0.034; // metres; the strand fills about half of the sprite
+uniform float tint = 1.0; // fitted on the console capture, like the opacity
+varying float opacity;
 
 void vertex() {
-    // Stay vertical as the source joint rotates. Face the camera around world Y.
-    vec3 right = cross(vec3(0.0, 1.0, 0.0), INV_VIEW_MATRIX[2].xyz);
-    right = dot(right, right) < 0.0001 ? vec3(1.0, 0.0, 0.0) : normalize(right);
-    vec3 up = vec3(0.0, 1.0, 0.0);
-    mat4 billboard = mat4(vec4(right, 0.0), vec4(up, 0.0), vec4(cross(right, up), 0.0), MODEL_MATRIX[3]);
-    MODELVIEW_MATRIX = VIEW_MATRIX * billboard;
-    MODELVIEW_NORMAL_MATRIX = mat3(MODELVIEW_MATRIX);
-    VERTEX.y -= abs(VERTEX.y);
-    frame = mod(TIME * 30.0 + phase * 66.0, 66.0);
+	vec3 origin = MODEL_MATRIX[3].xyz;
+	// Hang along the world Y axis and turn around it to face the camera.
+	vec3 view = CAMERA_POSITION_WORLD - origin;
+	vec3 right = cross(vec3(0.0, 1.0, 0.0), view);
+	right = dot(right, right) < 0.0001 ? vec3(1.0, 0.0, 0.0) : normalize(right);
+	float side = UV.x * 2.0 - 1.0;
+	vec3 point = origin + right * side * 0.5 * width - vec3(0.0, UV.y * INSTANCE_CUSTOM.x, 0.0);
+	VERTEX = (VIEW_MATRIX * vec4(point, 1.0)).xyz;
+	// Normals lean to the edges, so that the flat strand shades like a wet thread.
+	vec3 forward = cross(right, vec3(0.0, 1.0, 0.0));
+	NORMAL = normalize(mat3(VIEW_MATRIX) * (forward + right * side));
+	opacity = INSTANCE_CUSTOM.y;
 }
 
 void fragment() {
-    // Stretch from the anchor, pinch off, then accelerate the detached tips.
-    float lane = floor(UV.x * 3.0);
-    float age = frame - 3.0 * lane;
-    float fall = max(0.0, age - 30.0) / 30.0;
-    float length = 0.62 + 0.08 * sin(lane * 4.0 + phase * 6.283185);
-    float tip = length * smoothstep(0.0, 34.0, age) + 4.9 * fall * fall;
-    float tail = smoothstep(29.0, 35.0, age) * (tip - 0.11);
-    vec2 uv = vec2(UV.y - frame * 0.006, 0.27 + UV.x * 0.36);
-    vec4 texel = texture(strand, uv);
-    vec4 key = texture(curve, vec2((frame + 0.5) / 66.0, 0.5));
-    float opacity = smoothstep(0.0, 0.015, tip - UV.y) * smoothstep(-0.01, 0.0, UV.y - tail);
-    opacity *= smoothstep(0.0, 0.07, min(UV.x, 1.0 - UV.x));
-    ALPHA = texel.a * key.a * opacity;
-    ALBEDO = texel.rgb * key.rgb;
-    vec2 xy = texture(strand_normal, uv).rg * 2.0 - 1.0;
-    NORMAL_MAP = vec3(vec2(xy.y, -xy.x) * 0.5 + 0.5, 1.0);
-    ROUGHNESS = 0.28;
+	// The sprite lies along U, its thin end on the left.
+	vec4 texel = texture(strand, vec2(UV.y, UV.x));
+	// The capture shows neutral grey strands, the sprite is violet.
+	ALBEDO = mix(texel.rgb, vec3(dot(texel.rgb, vec3(0.2126, 0.7152, 0.0722))), 0.8) * tint;
+	ALPHA = texel.a * opacity * 0.85;
+	ROUGHNESS = 0.28;
+	NORMAL = normalize(NORMAL);
 }

@@ -39,9 +39,9 @@ func _initialize() -> void:
 			push_error("Missing CHR300 drip attachment on bone %d" % id)
 			quit(1)
 			return
-		var drip := source.get_node("TarDrips") as MeshInstance3D
-		var strands := drip.get_active_material(0) as ShaderMaterial
-		if not strands or not strands.get_shader_parameter("strand_normal") or not strands.get_shader_parameter("curve"):
+		var drip := source.get_node("TarDrips") as GPUParticles3D
+		var strands := drip.draw_pass_1.surface_get_material(0) as ShaderMaterial if drip else null
+		if not strands or not strands.get_shader_parameter("strand") or not drip.process_material:
 			push_error("Missing CHR300 strand textures")
 			quit(1)
 			return
@@ -72,7 +72,7 @@ func _initialize() -> void:
 		capture.save_png(OS.get_cmdline_user_args()[0])
 	# Isolate the wave measurements from the independent VFX clocks.
 	eye.hide()
-	for drip in rig.find_children("TarDrips", "MeshInstance3D", true, false):
+	for drip in rig.find_children("TarDrips", "GPUParticles3D", true, false):
 		drip.hide()
 	lab.paused = true
 	lab._apply_speed()

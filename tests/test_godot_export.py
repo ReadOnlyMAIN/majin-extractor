@@ -560,7 +560,9 @@ class GodotUtilityTests(unittest.TestCase):
             names = sorted(path.name for path in written)
             self.assertEqual(names, [
                 "assign_materials.gd",
+                "character_vfx.gd",
                 "chr300_drips.gdshader",
+                "chr300_drips_process.gdshader",
                 "chr300_eye.gdshader",
                 "chr300_tar.gdshader",
                 "cloth_constraints.gd",

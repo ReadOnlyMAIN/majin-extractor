@@ -4,7 +4,6 @@ extends Area3D
 ## Height of a foot bone above its lowest position under which the foot is planted.
 const PLANTED := 0.05
 const LIFTED := 0.12
-const SHOT_SECONDS := 1.0
 
 ## Water surface triangles in local space, in metres.
 @export var triangles: PackedVector3Array
@@ -12,7 +11,6 @@ const SHOT_SECONDS := 1.0
 @export var splashes: PackedScene
 
 var _walkers := {}
-var _shots := {}
 var _source: Node3D
 
 
@@ -64,15 +62,7 @@ func _physics_process(delta: float) -> void:
 				foot.planted = true
 				if moving:
 					_splash(point, skeleton.global_rotation.y)
-	for shot: Node3D in _shots.keys():
-		_shots[shot].x += delta
-		if _shots[shot].x > SHOT_SECONDS:
-			_shots.erase(shot)
-			shot.queue_free()
-		else:
-			for layer: GeometryInstance3D in shot.get_children():
-				layer.set_instance_shader_parameter("shot", _shots[shot])
-	if _walkers.is_empty() and _shots.is_empty():
+	if _walkers.is_empty():
 		set_physics_process(false)
 
 
@@ -108,10 +98,15 @@ func _splash(foot: Vector3, heading: float) -> void:
 	if is_nan(surface) or foot.y > surface + 0.2:
 		return
 	var shot := _source.duplicate() as Node3D
-	var state := Vector2(0.0, randi() % 1024)
-	for layer: GeometryInstance3D in shot.get_children():
-		layer.set_instance_shader_parameter("shot", state)
 	add_child(shot)
 	shot.global_position = Vector3(foot.x, surface + 0.04, foot.z)
 	shot.global_rotation = Vector3(0.0, heading, 0.0)
-	_shots[shot] = state
+	var seconds := 0.0
+	# One seed for the whole sequence, so that children still find their parent.
+	var chance := randi()
+	for layer: GPUParticles3D in shot.get_children():
+		if layer.use_fixed_seed:
+			layer.seed = chance
+		layer.restart(true)
+		seconds = maxf(seconds, layer.lifetime * (2.0 - layer.explosiveness))
+	get_tree().create_timer(seconds, false).timeout.connect(shot.queue_free)
