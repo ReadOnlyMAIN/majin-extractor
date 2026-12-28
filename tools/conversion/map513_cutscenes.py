@@ -9,6 +9,8 @@ from .motion.package import parse_motion_package
 from .motion.pose import decode_transform_clip
 
 DEMOS = {52900: "opening", 52300: "hiding", 52000: "falling"}
+# Gimmicks that act in the demos: the breaking floor and the rat.
+ACTOR_GIMMICKS = {"gim535", "gim649"}
 
 
 def camera_shots(data):
@@ -36,8 +38,13 @@ def camera_shots(data):
 
 def export_demo(folder, destination):
     shots = list(camera_shots((folder / "camera0").read_bytes()))
-    data = (folder / folder.name).read_bytes().split(b"KB/gimmick/")[0]
-    for index, actor in enumerate(data.split(b"KB/chara/")[1:]):
+    data = (folder / folder.name).read_bytes()
+    # Motion packages are numbered across characters and gimmicks alike.
+    records = re.split(rb"KB/(chara|gimmick)/", data)[1:]
+    for index, (kind, actor) in enumerate(zip(records[::2], records[1::2])):
+        model = actor[:6].decode()
+        if kind == b"gimmick" and model not in ACTOR_GIMMICKS:
+            continue
         name = f"model{index:03d}"
         package = parse_motion_package(folder / "motionPackage" / name / "BigEndian" / name)
         vectors = [list(map(float, s.split(b","))) for s in re.findall(
@@ -50,7 +57,7 @@ def export_demo(folder, destination):
                 raise ValueError(f"Shot duration mismatch for {name} at {i}")
             channels = [[package.skeleton.bone_ids[c["joint"]], c["path"], c["values"]]
                         for c in clip["channels"]]
-            shot["actors"].append(dict(model=actor[:6].decode(), translation=vectors[i],
+            shot["actors"].append(dict(model=model, translation=vectors[i],
                                        rotation=vectors[i + len(shots)], channels=channels))
     destination.mkdir(parents=True, exist_ok=True)
     for i, shot in enumerate(shots):

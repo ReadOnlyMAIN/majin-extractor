@@ -3,9 +3,12 @@ extends Node
 
 const Checkpoint := preload("res://cutscenes/checkpoint.gd")
 const Player := preload("res://cutscenes/cutscene_player.gd")
+const Rats := preload("res://cutscenes/castle_rats.gd")
 const HERO := preload("res://original_files/decoded/chara/chr101/chr101.glb")
 const GUARD := preload("res://original_files/decoded/chara/chr300/chr300.glb")
 const HERO_WEAPON := preload("res://original_files/decoded/chara/chr980/chr980.glb")
+const DEBRIS := preload("res://original_files/decoded/gimmick/gim535/gim535.glb")
+const RAT := preload("res://original_files/decoded/gimmick/gim649/gim649.glb")
 const GUARD_WEAPON := preload("res://original_files/decoded/chara/chr910/chr910.glb")
 const SCENES := [
 	preload("res://cutscenes/opening.res"),
@@ -18,11 +21,14 @@ const ENTRANCES := [Vector3.ZERO, Vector3(-90.44, -3.35, -44.44), Vector3(-34.06
 @onready var _hero: CharacterBody3D = $"../Player"
 @onready var _map: Node3D = $"../Map513"
 var _next := 0
+var _rats := Rats.new()
 @onready var _audio := preload("res://cutscenes/castle_audio.gd").new()
 
 
 func _ready() -> void:
 	add_child(_audio)
+	_rats.hero = _hero
+	_map.add_child(_rats)
 	# The gameplay animation rig is hidden. Keep its attachment on the visible body.
 	var grip := BoneAttachment3D.new()
 	grip.name = "RightGrip"
@@ -50,9 +56,18 @@ func _physics_process(_delta: float) -> void:
 
 func _start() -> void:
 	set_physics_process(false)
+	# The falling demo plays its own copy of the floor.
+	if _next == 2:
+		_rats.debris.hide()
 	var actors: Array[PackedScene] = [HERO]
-	for i in [0, 2, 3][_next]:
+	var guards: int = [0, 2, 3][_next]
+	for i in guards:
 		actors.append(GUARD)
+	# Gimmick actors follow the characters, in demo order.
+	if _next == 2:
+		actors.append(DEBRIS)
+	if _next != 1:
+		actors.append(RAT)
 	var director := Player.new()
 	_map.add_child(director)
 	_hero.process_mode = PROCESS_MODE_DISABLED
@@ -64,7 +79,7 @@ func _start() -> void:
 	_hero.get_node("chr1").attach_player_physics(rig, director._animation)
 	var weapon := HERO_WEAPON.instantiate() as Node3D
 	_attach(rig, "bone_250", weapon)
-	for i in range(1, actors.size()):
+	for i in range(1, guards + 1):
 		var guard := director.get_node("Actor%d/Skeleton3D" % i) as Skeleton3D
 		_attach(guard, "bone_250", GUARD_WEAPON.instantiate())
 		var tentacles = guard.get_node("ModTentacle")
@@ -106,6 +121,7 @@ func _transfer_weapon(shot: int, weapon: Node3D, guard: Skeleton3D) -> void:
 
 
 func _resume(_skipped: bool) -> void:
+	_rats.debris.show()
 	_audio.resume_level()
 	if _next == 1:
 		_hero.global_position = _map.to_global(Vector3(-77.12, -3.44, -40.94))

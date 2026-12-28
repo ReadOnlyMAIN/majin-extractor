@@ -14,6 +14,8 @@ shots=$(mktemp -d)
 python -m tools.conversion.map513_cutscenes "$shots"
 mkdir -p "$PROJECT/cutscenes"
 cp godot/cutscenes/*.gd "$PROJECT/cutscenes/"
+mkdir -p "$PROJECT/dialogue"
+cp godot/dialogue/*.gd "$PROJECT/dialogue/"
 python -m tools.conversion.map513_audio "$shots/audio" "$PROJECT/language_packs"
 "$GODOT" --headless --path "$PROJECT" --script "$PWD/tools/conversion/bake_castle_audio.gd" -- "$shots/audio" "$PROJECT"
 "$GODOT" --headless --path "$PROJECT" --script "$PWD/tools/conversion/bake_cutscenes.gd" -- "$shots" "$PROJECT/cutscenes"
@@ -32,8 +34,8 @@ apply the same gameplay transition.
 
 The two approach zones are estimates. Hiding resumes at the last hero
 placement. Falling returns to the approach point while the next map is
-unconnected. Event effects and animated props gim535 and gim649
-are outside this conversion.
+unconnected. Event effects and animated prop gim535 is
+the floor that breaks in the fall.
 
 ## Timing and equipment
 
@@ -53,7 +55,9 @@ return to the castle approach still restores the equipped gameplay hero.
 
 ## Audio and casting
 
-All three demos specify chr101 as model000. The default playable body is
+The opening and the fall also stage the rat, stored as the gimmick gim649
+(mesh chr649). Export `KB/gimmick/gim649` and `gim535` like character
+folders before opening the castle. All three demos specify chr101 as model000. The default playable body is
 chr100. Each demo's sound table identifies one localized RTD mix. The
 voices slider controls this entire stereo downmix. Localized resources live in
 `language_packs/<locale>/cutscenes/`. The converter prefers extracted PS3
@@ -84,3 +88,47 @@ XDG_DATA_HOME=$(mktemp -d) "$GODOT" --headless --path "$PROJECT" --script "$PWD/
 
 Rebuild the shared download catalog after changing a pack. See
 [hosting instructions](../../tools/texture_packs/hosting/README.md).
+
+## Talking rats and breaking floor
+
+`map0513/placer` places two objects of type 650 with numbers 19 and 12: the
+in-game rat `gim650` running `gimmick/gim650/script/gim019` and `gim012`.
+Those scripts name the lines `TEXT_animal_612..614` and `624..626`. The demo
+game track names lines 609..611, which anchors the numbering in `kb_text_*`.
+The captions are rows of the project's `localization/menu.csv`; English,
+Russian, Japanese and Korean were written for the Godot build.
+
+`map0513/gimmick` places the `gim535` floor at the bridge. `castle_rats.gd`
+shows it outside the falling demo, which animates its own copy.
+
+The rat has no motion sequence, so its segments are anonymous: 0 is used as
+the idle and 2 while talking. The other effects of the scripts (system flags,
+items) are not decoded.
+
+The PS3 dialogue streams `sound/ps3/dig*_<locale>/*.gtd` store their track name
+`voice_NNNN` in the header. Lines 612..614 are `voice_3012..3014` and 624..626
+are `voice_3024..3026`. The number is not the one of the text line (`voice_0612`
+is an enemy line): these six were matched by transcribing the streams.
+`map513_audio.py` extracts them with the demo mixes, as `voice3012.res` etc. in
+`language_packs/<locale>/cutscenes/`. Voice packs built before this lack them,
+so those players hear the Japanese lines until the packs are rebuilt.
+
+### Talking animals
+
+`godot/dialogue/talking_animal.gd` is the reusable speech of an animal. Add it
+as a child of the animal at mouth height and set `hero`, `lines` (translation
+keys), `voices` (track names) and optionally the idle and talking animations.
+It starts by itself within `trigger_radius`, never takes the controls or the
+camera, plays from an `AudioStreamPlayer3D`, subtitles each line while its voice
+plays and chains them. Beyond `stop_radius` it fades out over `fade_time`. A
+speech cut off that way, or by a demo, is never said again while the level
+stays loaded. A finished one repeats only after the hero has left that radius.
+One animal speaks at a time. A line without a voice is shown for its reading time. Both distances are
+estimates; the PS3 opens these talks with a button and pauses the game.
+
+```sh
+python -m tools.conversion.export_folder_to_godot game_files/decompressed/KB/gimmick/gim650 --godot-project "$PROJECT"
+python -m tools.conversion.map513_rats "$shots/rats.json"
+"$GODOT" --headless --path "$PROJECT" --script "$PWD/tools/conversion/bake_map513_rats.gd" -- "$shots/rats.json" "$PROJECT/cutscenes/rat_talk.res"
+"$GODOT" --path "$PROJECT" --script "$PWD/tools/validation/castle_rats.gd"
+```

@@ -42,7 +42,12 @@ func _run() -> void:
 		assert(absf(director._ends[-1] / 30.0 - manager._audio._demo.stream.get_length()) < 0.04)
 		var weapon := rig.get_node("RightGrip").get_child(0) as Node3D
 		assert(weapon.scene_file_path.ends_with("/chr980.glb"))
-		for i in [0, 2, 3][index]:
+		var guards: int = [0, 2, 3][index]
+		var extras: Array = [["gim649"], [], ["gim535", "gim649"]][index]
+		for i in extras.size():
+			var extra: Node = director.get_node("Actor%d" % (guards + 1 + i))
+			assert(extra.scene_file_path.ends_with("/%s.glb" % extras[i]))
+		for i in guards:
 			var guard := director.get_node("Actor%d/Skeleton3D" % (i + 1)) as Skeleton3D
 			assert(guard.get_node("RightGrip").get_child(0).scene_file_path.ends_with("/chr910.glb"))
 			var tentacles = guard.get_node("ModTentacle")

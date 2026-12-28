@@ -1,4 +1,4 @@
-"""Extract the castle's localized demo mixes, BGM001 and map ambience."""
+"""Extract the castle's localized demo mixes and voice lines, BGM001 and map ambience."""
 import re
 import struct
 import sys
@@ -9,6 +9,9 @@ from .title_audio import decode, write_audio
 LANGUAGES = {"en": "en", "fr": "fr", "de": "ge", "es": "sp", "it": "it",
              "nl": "du", "pt": "po", "ru": "ru", "ja": "jp"}
 DEMOS = {"opening": 529, "hiding": 523, "falling": 520}
+# In-game rats: TEXT_animal_612..614 and 624..626 are voiced by these tracks.
+# Matched by transcribing the French dialogue streams, not by the scripts.
+VOICE_TRACKS = (3012, 3013, 3014, 3024, 3025, 3026)
 
 
 def extract(root: Path, output: Path, packs: Path | None = None):
@@ -48,6 +51,26 @@ def extract(root: Path, output: Path, packs: Path | None = None):
                 raise ValueError(f"Unexpected audio for {demo}")
             pcm, rate = decode(data, 192, 6)
             write_audio(output / f"{name}_{locale}.ogg", pcm, rate, 2)
+    extract_voices(source, output, packs)
+
+
+def extract_voices(source: Path, output: Path, packs: Path | None = None):
+    """Decode the mono dialogue streams, named after the track stored in their header."""
+    for locale, suffix in LANGUAGES.items():
+        bank = source
+        if packs and (packs / locale / "source/ps3").is_dir():
+            bank = packs / locale / "source/ps3"
+        tracks = {}
+        for track in bank.glob(f"dig*_{suffix}/*.gtd"):
+            data = track.read_bytes()
+            name = re.search(rb"voice_(\d{4})\.gtd", data[:192])
+            if name:
+                tracks[int(name.group(1))] = data
+        for number in VOICE_TRACKS:
+            if number not in tracks:
+                raise ValueError(f"Missing voice_{number:04} for {locale}")
+            pcm, rate = decode(tracks[number], 192, 1)
+            write_audio(output / f"voice{number:04}_{locale}.ogg", pcm, rate, 1)
 
 
 if __name__ == "__main__":
