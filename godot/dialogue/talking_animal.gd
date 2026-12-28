@@ -18,7 +18,7 @@ const CAPTION_LAYER := 40
 @export var voices: PackedStringArray
 @export var trigger_radius := 3.5
 ## Farther than this, the speech fades out and the animal stays silent.
-@export var stop_radius := 8.0
+@export var stop_radius := 12.0
 @export var fade_time := 1.0
 @export var line_gap := 0.35
 ## Characters per second granted to read a line that has no voice.
@@ -46,9 +46,10 @@ var _silenced := false
 
 func _ready() -> void:
 	_voice.name = "Voice"
-	_voice.unit_size = 4.0
-	# Keep the words clear: no muffling with distance.
-	_voice.attenuation_filter_cutoff_hz = 20500.0
+	# Heard from the camera, a few metres behind the hero: soft next to the animal
+	# (about -8 dB), faint at stop_radius (about -27 dB) and muffled by distance.
+	_voice.unit_size = 2.0
+	_voice.max_distance = 25.0
 	add_child(_voice)
 	_voice.finished.connect(_on_voice_finished)
 	add_child(_caption)
