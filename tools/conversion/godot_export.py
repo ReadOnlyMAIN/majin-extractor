@@ -252,7 +252,7 @@ def write_godot_utility(destination, overwrite=True):
         (PLAYER_DARKNESS_SHADER_FILE_NAME, PLAYER_DARKNESS_SHADER),
         (SPRING_COLLISION_SCRIPT_FILE_NAME, SPRING_COLLISION_SCRIPT),
         *((name, (Path(__file__).resolve().parents[2] / "godot/utility" / name).read_text())
-          for name in ("chr300_tar.gdshader", "tar_surface.gdshaderinc", "chr300_eye.gdshader", "chr300_drips.gdshader")),
+          for name in ("chr300_tar.gdshader", "tar_surface.gdshaderinc", "chr300_eye.gdshader", "chr300_drips.gdshader", "majin_water.gdshader", "majin_water_area.gd")),
         ("mod_tentacle.gd", (Path(__file__).resolve().parents[2] / "godot/utility/mod_tentacle.gd").read_text()),
         ("cloth_constraints.gd", (Path(__file__).resolve().parents[2] / "godot/utility/cloth_constraints.gd").read_text()),
     ):
@@ -287,6 +287,12 @@ def _requires_custom_shader(material: dict, uniforms: dict, use_blend=False) -> 
         or "utility_texture" in uniforms
         or "env_sphere_texture" in uniforms
     )
+
+
+def _is_reflective_water(material: dict, uniforms: dict) -> bool:
+    """Whether a map surface is water whose base texture is a reflection picture."""
+    return ("water" in material.get("name", "").lower()
+            and "_cube" in Path(uniforms.get("base_texture", "")).stem)
 
 
 def _is_double_sided_cutout_foliage(material: dict) -> bool:
@@ -926,6 +932,15 @@ def write_godot_material_assets(
                         switches.pop(unused, None)
                     scalars.pop("tar_variant")
                     scalars.update(roughness=0.23, specular=0.5)
+        if map_geometry and _is_reflective_water(material, uniforms):
+            custom_shader = True
+            selected_custom_shader = f"{GODOT_UTILITY_DIR}/majin_water.gdshader"
+            switches, scalars, colors, vectors = {}, {}, {}, {}
+            # The second wave map completes the one bound as the surface normal.
+            waves = [texture["output"] for texture in material.get("textures", [])
+                     if Path(texture.get("output") or "").stem.endswith("_n")]
+            if len(waves) > 1:
+                uniforms["normal_texture"], uniforms["wave_texture"] = waves[-1], waves[0]
         if foliage_shader:
             _write_foliage_material(
                 resource_path,

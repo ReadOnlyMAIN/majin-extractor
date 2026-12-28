@@ -556,6 +556,8 @@ class GodotUtilityTests(unittest.TestCase):
                 "majin_multitexture.gdshader",
                 "majin_multitexture_alpha.gdshader",
                 "majin_multitexture_cutout.gdshader",
+                "majin_water.gdshader",
+                "majin_water_area.gd",
                 "mod_tentacle.gd",
                 "player_darkness.gdshader",
                 "spring_collision_update.gd",

@@ -1,6 +1,8 @@
 extends SceneTree
 ## Convert a PS3 map collision mesh to a static Godot shape in meters.
 
+const WATER_FLAG := 0x40000000
+
 func _init() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() != 2:
@@ -18,8 +20,11 @@ func _init() -> void:
 	var start := 0x80 + file.get_32()
 	var indices := file.get_32()
 	var offset := 0x80 + file.get_32()
+	var flag_count := file.get_32()
+	var flags_offset := 0x80 + file.get_32()
 	if (count == 0 or indices == 0 or indices % 3 != 0
-			or start + count * 16 > file.get_length() or offset + indices * 4 > file.get_length()):
+			or start + count * 16 > file.get_length() or offset + indices * 4 > file.get_length()
+			or flag_count != indices / 3 or flags_offset + flag_count * 4 > file.get_length()):
 		push_error("Invalid CGB geometry ranges.")
 		quit(1)
 		return
@@ -34,14 +39,19 @@ func _init() -> void:
 		vertices.append(point)
 		file.get_float() # Padding.
 	var faces := PackedVector3Array()
-	file.seek(offset)
-	for i in indices:
-		var index := file.get_32()
-		if index >= count:
-			push_error("Invalid CGB triangle index.")
-			quit(1)
-			return
-		faces.append(vertices[index])
+	for triangle in flag_count:
+		file.seek(flags_offset + triangle * 4)
+		# Water surfaces are volumes the characters walk into, not floors.
+		if file.get_32() & WATER_FLAG:
+			continue
+		file.seek(offset + triangle * 12)
+		for corner in 3:
+			var index := file.get_32()
+			if index >= count:
+				push_error("Invalid CGB triangle index.")
+				quit(1)
+				return
+			faces.append(vertices[index])
 	var shape := ConcavePolygonShape3D.new()
 	shape.backface_collision = true
 	shape.set_faces(faces)

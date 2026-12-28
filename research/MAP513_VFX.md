@@ -61,7 +61,122 @@ sequence texture: 0x569e7c resolves 16 to 30 to engine render targets. It is a
 camera facing heat haze that samples the screen, and channel 20 (-0.02 to
 -0.007) is presumably its strength. An earlier version drew the ember texture
 on it, which showed large sparks orbiting the flame. Mesh orientation mode 4
-(fish and part of the water) is not converted.
+(fish and part of the water) is approximated.
+
+The heat haze is drawn as a screen offset. The next texture slot (byte 239)
+selects a radial gradient whose blue and green channels, centred on zero,
+scale channel 20. This follows the fragment programs captured with RPCS3 that
+offset a lookup with a second texture; the program of this mesh itself was not
+identified, so the formula is an inference. Godot copies the screen before
+transparent objects, so the offset moves the level behind the flame but not
+the other particles.
+
+The additive variant scales bright warm light by `fire_balance`
+(1.8, 0.38, 0.4). Without it the overlapping flame sprites saturate red and
+green and turn yellow (median 242, 240, 151 on the flame against 255, 172, 109
+in the RPCS3 capture of the hall). The console has colour multipliers in its
+fragment constants and may grade the frame, neither of which was read, so this
+value is fitted by eye and pixel statistics on that capture, not extracted. It
+leaves faint halos and cold additive effects unchanged.
+
+A scene left open in the editor keeps the previous materials while Godot
+reloads the track texture, which draws wrong animation rows. Reload the scene
+after an export.
+
+## Alpha blending of dark matter
+
+The console blends in sRGB, the Forward+ and Mobile renderers in linear space.
+Over the dim castle, a black sprite then darkened about half as much (0.52 and
+0.55 of the sRGB result on sequences 1709 and 1687). The mix and lit variants
+raise the alpha of near black pixels, `1 - (1 - a)^2`, which measures 0.97 and
+1.03. The correction fades out with brightness and is skipped by the
+Compatibility renderer, which already blends in sRGB.
+
+The sprite programs multiply the texture by the vertex colour, then `cRatio`
+and the fog. No alpha multiplier was found in the mesh path (PPU 0x592bc0).
+The sprite vertex colour code was not read.
+
+## Depth fade and remaining data
+
+PPU 0x5947c0 fills `cZ2W.w`, the inverse fade distance per centimetre: 0.01
+when byte 32 is 1, the float at 40 otherwise. The soft programs multiply only
+the alpha by `saturate((scene depth - depth) * cZ2W.w)`. Black smoke (1687,
+1688, 1709) and the glows of 1783 therefore fade over a metre.
+
+Sprite vertex colours (PPU 0x582b34) are the appearance RGBA, optionally mixed
+with a per particle tint taken at run time, whose alpha can only lower the
+result. No multiplier raises the opacity of the smoke.
+
+| Data | Meaning | Converted |
+| --- | --- | --- |
+| Motion channels 4 and 5 | Response to external forces, used when the u16 at 106 is set (PPU 0x5630ec) | no: zero in the smoke, no external force here |
+| Dynamics channel 2 | Read on an alignment path (0x563808), not identified | no |
+| Dynamics channels 3 to 5 | Rotation of the velocity when byte 102 is 1 (0x563700) | no: byte 102 is zero in the checked mesh and smoke nodes |
+| Dynamics channels 6 and 7 | Inputs of a child emission (0x5636e0) | no: zero here |
+| Appearance channels 11 and 12 | Scroll of a third mesh texture (0x57c290), a normal map slot empty here | no |
+| Appearance channel 18 | Second `cRatio` value, only uploaded for modes 2 and 4 | no |
+| Node type 10 | Sequence header without children | not needed to draw |
+| Node type 17 (1831) | Childless logic node, not identified | no |
+
+## Mesh programs
+
+The fragment programs are in `KB/vfx/shader/vfx_kb_shader`; program 55 + n is
+the engine id n. `cRatio` is filled by PPU 0x592bc0 from byte 273 of the node.
+
+| Byte 273 | Result | Used by |
+| --- | --- | --- |
+| 0 | `tex0(uv0)` | streams, water veil, fish, drips |
+| 1 | `mix(tex0(uv0), tex1(uv1), channel 17)` | ground mist (1717) |
+| 2 | screen offset | heat haze |
+| 3 | `tex0(uv0 + (n.bg - 0.5) * channel 17)`, alpha times `n.a`, `n = tex1(uv1)` | tar stream and foam |
+
+`uv0` adds channels 7 and minus 8 to the mesh UVs, `uv1` channels 9 and minus
+10 (PPU 0x57c120). Byte 32 is not a lighting flag: it selects the programs that
+fade against the depth buffer, over the distance given in the depth fade section
+above. None of these programs lights the particles; the lit
+variant used for alpha blended matter stands in for the console's colour tint.
+
+## Node origins and boxes
+
+The source places emitters, not editor nodes. The converter puts each `Effect`
+node in the middle of its layers. A layer keeps its emitter position, except
+for meshes authored away from it (puddles and water): their node moves onto the
+geometry and the `pivot` uniform compensates, so the drawing does not change.
+Each `MultiMesh` has a `custom_aabb` computed from the emitter ranges, the
+travel and gravity tracks and the drawn geometry. Godot reads it both for
+culling and for the editor selection box. Point sprite layers cover their whole
+placement group because the camera carries them.
+
+## Point sprites (effect 1542)
+
+Type 4 nodes are drawn by 0x57dad0 as GCM points with point sprites. The vertex
+program sets the size from the size channel (a diameter in cm) times the
+projection scale over the depth, clamped between 1 pixel and byte 231 (20 on the
+720 line screen). They are small purple glints, not a sky.
+
+Inferred: the sequence lives in camera space. Its transform is 3 m behind the eye
+and its emitter throws points 8 m forward in a narrow sector, which only makes a
+visible cloud, about 5 m ahead, in that space. The code that attaches the
+sequence to the camera has not been read.
+
+## Water
+
+`_hit` triangles whose first flag word has bit `0x40000000` are a water surface,
+not a floor: the collision export skips them. The converter turns them into an
+`Area3D` which plays a footstep sequence under the toe bones of any character in
+it (the lowest rest bone of each side, since the extracted bones are numbered).
+
+`KB/effect/footEffect` (in `static.pak`) gives the sequence as
+`table[actor][motion][surface]` (PPU 0x53ce88), with 50 motions per actor.
+Surfaces 6 and 7 are tar (effects 48 and 49). The water ripples are on motions
+40 and 41. The export uses effect 146: hero, motion 40, surface 0. The motion
+and surface the console picks on this basin are inferred.
+
+`KbWaterModel` (also in `static.pak`) draws two normal maps over the same UVs,
+each with its own `uvOffset`, plus an environment picture and the screen behind.
+The scroll speeds, wave depth, refraction and reflection mix in
+`majin_water.gdshader` are chosen by eye. The character ripple simulation
+(`filterKbWaterSpot`) is not converted.
 
 ## Sprite vertices and birth values
 
@@ -126,12 +241,12 @@ The semantics above come from static reading of the code, checked against the
 reference capture. They have not been compared with a running emulator.
 
 - Inferred: 30 ticks per second, the spherical axis order, the velocity
-  alignment of byte 86, flipbooks spread over the lifetime and the sky distance
-  scale.
+  alignment of byte 86, flipbooks spread over the lifetime and the camera space
+  of point sprites.
 - Not converted: particles emitted over the life or at the death of other
-  particles, the screen distortion meshes (water and torch heat haze), bounce and collision, dynamics
+  particles, bounce and collision, dynamics
   channels 2 to 7, type 17 logic, birth values of type 4,
-  the velocity and emitter variants of the sprite builder, area activation and soft particles.
+  the velocity and emitter variants of the sprite builder, and area activation.
 - The random generator differs, so individual particles do not match.
 - Only map513 has been exercised. Skipped nodes are listed in `skipped.json`.
 

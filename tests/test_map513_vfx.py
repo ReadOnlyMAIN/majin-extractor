@@ -2,12 +2,13 @@
 
 import json
 import math
+import struct
 import tempfile
 import unittest
 from pathlib import Path
 
 from tools.conversion.map513_vfx import extract, integrate, layers, placements, slots
-from tools.conversion.map_vfx import basis, blend_mode
+from tools.conversion.map_vfx import basis, blend_mode, foot_effects, place, water_triangles
 
 ROOT = Path("game_files")
 
@@ -28,6 +29,25 @@ class SceneTest(unittest.TestCase):
         self.assertEqual(blend_mode([2, 2, 1]), "add")
         with self.assertRaises(ValueError):
             blend_mode([5, 0, 0])
+
+    def test_footstep_table(self):
+        columns, rows = 3, 53
+        cells = [0] * (columns * rows)
+        cells[(1 + 51 * 1 + 0) * columns + 2] = 146
+        offsets = [8 + 4 * len(cells) + 4 * i for i in range(len(cells))]
+        data = (b"\0hsc".ljust(128, b"\0") + struct.pack(">II", columns, rows)
+                + struct.pack(f">{len(cells)}I", *offsets) + struct.pack(f">{len(cells)}I", *cells))
+        self.assertEqual(foot_effects(data, actor=1, motion=0, surface=1), 146)
+        with self.assertRaises(ValueError):
+            foot_effects(data, actor=1, motion=50, surface=1)
+
+    def test_water_triangles(self):
+        header = struct.pack(">6I", 3, 24, 6, 72, 2, 96)
+        vertices = struct.pack(">12f", 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 1, 0)
+        indices = struct.pack(">6I", 0, 1, 2, 2, 1, 0)
+        flags = struct.pack(">2I", 0x20004001, 0x40000000)
+        data = b"\0cgb".ljust(128, b"\0") + header + vertices + indices + flags
+        self.assertEqual(water_triangles(data), [[(0, 1, 1), (1, 1, 0), (0, 1, 0)]])
 
     def test_bad_input(self):
         with self.assertRaises(ValueError):
@@ -50,10 +70,24 @@ class CastleTest(unittest.TestCase):
             self.assertEqual(payload["groups"][2]["effects"], [1782, 1827, 1828, 1831])
             skipped = []
             items = list(layers(payload, skipped))
-            self.assertEqual(len(items), 161)
-            self.assertEqual(sum(layer["count"] for layer in items), 807)
+            self.assertEqual(len(items), 173)
+            self.assertEqual(sum(layer["count"] for layer in items), 819)
             self.assertEqual(sorted(s["reason"] for s in skipped),
-                             ["never emits"] + ["screen distortion pass"] * 12)
+                             ["never emits"])
+            haze = [layer for layer in items if layer["distort"]]
+            # Both torch sequences offset the screen with their radial gradient.
+            self.assertEqual((len(haze), {layer["texture"] for layer in haze}), (11, {3}))
+            water = {a["node"]: a for a in items if a["effect"] == 1831}
+            # One texture: only channels 7 and 8 scroll, V towards the top of the image.
+            self.assertEqual([round(v, 5) for v in water[10]["keys"][-1][12:16]], [0, -1, 0, 0])
+            self.assertEqual((water[10]["uv_mode"], water[13]["uv_mode"], water[13]["second"]), (0, 3, 1008))
+            self.assertAlmostEqual(water[13]["keys"][0][18], 0.3, places=5)
+            # The ground mist averages two scrolls of one noise and fades into the floor.
+            mist = next(a for a in items if a["effect"] == 1717)
+            self.assertEqual((mist["uv_mode"], mist["second"], mist["soft"]), (1, mist["texture"], 0.125))
+            # Byte 32 set to 1 fades the black smoke over a metre.
+            self.assertEqual({i["soft"] for i in items if i["effect"] == 1709}, {1.0})
+            self.assertEqual(mist["keys"][0][18], 0.5)
             for layer in items:
                 self.assertTrue((out / f'{layer["texture"]}.png').is_file())
                 self.assertEqual(len(layer["keys"]), layer["duration"] + 1)
@@ -104,6 +138,20 @@ class CastleTest(unittest.TestCase):
             self.assertEqual((splash["period"], splash["count"]), (puddle["period"], puddle["count"]))
             self.assertEqual((splash["texture"], splash["frames"], splash["position"]),
                              (51, 32, puddle["position"]))
+            # Meshes in map coordinates get their node origin back onto the geometry.
+            moved = 0
+            for layer in items:
+                place(layer, layer["keys"], payload["models"], payload["morph_pairs"])
+                if any(layer["pivot"]) and layer["kind"] != 4:
+                    moved += 1
+                    self.assertTrue(all(a < 0 < b for a, b in zip(layer["low"], layer["high"])))
+            self.assertEqual(moved, 8)
+            # Point sprites carry their emitter offset into camera space.
+            glint = next(a for a in items if a["kind"] == 4)
+            self.assertEqual(glint["pivot"], [0, 0, -3])
+            # A torch flame keeps its emitter as origin, inside a box of its own size.
+            self.assertEqual(flame["pivot"], [0, 0, 0])
+            self.assertLess(max(b - a for a, b in zip(flame["low"], flame["high"])), 2)
             # Changing the extracted controller changes the conversion directly.
             node = payload["effects"]["1782"]["nodes"][7]
             node["tracks"]["appearance"][12][1] = 9.5

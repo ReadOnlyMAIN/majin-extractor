@@ -11,6 +11,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..extraction.pak_extractor import indexed_resources
 from .chr300_vfx import sequence
 from .menu_effects import decode, texture_index
 from .vpc import sequences
@@ -33,8 +34,50 @@ class MapProfile:
 
 
 HERE = Path(__file__).resolve().parent
-# Common bank normal maps drawn by the original screen distortion pass.
-DISTORTION_TEXTURES = {1008}
+
+# Collision flag of the water surface triangles of a `_hit` mesh: a volume, not a floor.
+WATER_FLAG = 0x40000000
+# Footstep table entry of a hero wading over a stone floor: motion 40 holds the water
+# ripples (surfaces 6 and 7 are tar). Which motion the console picks is inferred.
+WATER_STEP = dict(actor=0, motion=40, surface=0)
+
+
+@dataclass(frozen=True)
+class SplashProfile:
+    """Common bank sequences played by scripts, without a map placement."""
+    number: int
+    target: Path
+    shared_banks: tuple[str, ...] = ("common",)
+    mesh_slots: dict[tuple[int, int], int] = field(default_factory=dict)
+    morph_pairs: dict[int, int] = field(default_factory=dict)
+
+
+def foot_effects(data, actor, motion, surface):
+    """Read the sequence of one footstep from KB/effect/footEffect (PPU 0x53ce88).
+
+    The table holds one block of 50 motions per actor kind and one column per surface.
+    """
+    if data[:4] != b"\0hsc":
+        raise ValueError("Expected the footstep effect table")
+    columns, rows = struct.unpack_from(">II", data, 128)
+    row = 1 + 51 * actor + motion
+    if not (0 <= motion < 50 and row < rows and 0 <= surface + 1 < columns):
+        raise ValueError("Footstep outside the table")
+    offset, = struct.unpack_from(">I", data, 136 + 4 * (row * columns + surface + 1))
+    return struct.unpack_from(">I", data, 128 + offset)[0]
+
+
+def water_triangles(data):
+    """Return the water surface triangles of a CGB collision mesh, in metres."""
+    if data[:4] != b"\0cgb":
+        raise ValueError("Expected a CGB collision mesh")
+    _, vertices, _, indices, count, flags = struct.unpack_from(">6I", data, 128)
+    triangles = []
+    for i in range(count):
+        if struct.unpack_from(">I", data, 128 + flags + 4 * i)[0] & WATER_FLAG:
+            corners = struct.unpack_from(">3I", data, 128 + indices + 12 * i)
+            triangles.append([struct.unpack_from(">3f", data, 128 + vertices + 16 * c) for c in corners])
+    return triangles
 
 
 def placements(data):
@@ -121,14 +164,24 @@ def slots(data, offset, ids):
     return result
 
 
-def extract(root, out, profile):
+def extract(root, out, profile, splashes=None):
+    """Write the sources of the placed effects, or of the given splash sequences."""
     kb = root / "decompressed/KB"
     source = root / "package/PS3_GAME/USRDIR/finalizedPS3/KB/vfx"
-    groups = placements((kb / f"data/map/map{profile.number:04d}/effect").read_bytes())
+    water = []
+    if splashes:
+        groups = [{"center": [0, 0, 0], "extent": [0, 0, 0], "effects": list(splashes)}]
+        names = profile.shared_banks
+    else:
+        groups = placements((kb / f"data/map/map{profile.number:04d}/effect").read_bytes())
+        names = (*profile.shared_banks, profile.name)
+        collision = kb / f"map/{profile.name}/{profile.name}_hit"
+        if collision.is_file():
+            water = water_triangles(collision.read_bytes())
     ids = {i for group in groups for i in group["effects"]}
     textures, meshes, effects = {}, {}, {}
-    for name in (*profile.shared_banks, profile.name):
-        if name == profile.name:
+    for name in names:
+        if name not in profile.shared_banks:
             bank, pixels = [(kb / f"vfx/kb_{name}.resource_{suffix}").read_bytes()
                             for suffix in ("5e36d32b", "6236d9f3")]
         else:
@@ -160,8 +213,13 @@ def extract(root, out, profile):
                     # Slots 16 to 30 name engine render targets (PPU 0x569e7c): the mesh
                     # samples the screen and only distorts it.
                     screen = 16 <= raw[238] <= 30
-                    node.update(model=model, screen=screen,
-                                texture=None if screen else texture_slots[str(raw[238])])
+                    # The next slot of a screen mesh holds the texture offsetting the screen.
+                    # Byte 273 selects the program (PPU 0x592bc0): 1 blends two
+                    # textures, 3 offsets the first one with the second.
+                    mode = 0 if screen or raw[273] not in (1, 3) else raw[273]
+                    node.update(model=model, screen=screen, uv_mode=mode,
+                                texture=texture_slots.get(str(raw[239 if screen else 238])),
+                                second=texture_slots.get(str(raw[239])) if mode else None)
                 if node["type"] == 1:
                     node.update(transform(bytes.fromhex(node["raw"])))
                 if node["type"] == 2:
@@ -179,7 +237,8 @@ def extract(root, out, profile):
         decode(*textures[key]).save(out / f"{key}.png")
     models = {k: geometry(*meshes[k]) for s in effects.values() for k in s["meshes"]}
     payload = {"map": profile.number, "groups": groups, "effects": effects, "models": models,
-               "morph_pairs": profile.morph_pairs}
+               "morph_pairs": profile.morph_pairs, "target": profile.target.as_posix(),
+               "one_shot": bool(splashes), "water": water}
     (out / "source.json").write_text(json.dumps(payload, allow_nan=False, indent=2))
 
 
@@ -297,11 +356,19 @@ def animation_keys(node):
         else:
             x, y, z = expand_axes(tracks["spawn"]["scale_mode"], value[1:4])
         rotation = value[4:7] if kind != 4 else [0, 0, 0]
-        uv = value[7:11] if kind == 6 else [0] * 4
+        uv = [0] * 4
+        if kind == 6:
+            # The console subtracts the V scrolls (PPU 0x57c120). Channels 9 and 10
+            # move the second texture, which only two texture programs have.
+            uv = [value[7], -value[8], *((value[9], -value[10]) if node["uv_mode"] else (0, 0))]
+        # Weight of the second texture or strength of its offset (PPU 0x592bc0).
+        mix = value[17] if kind == 6 and node["uv_mode"] else 0
         morph = value[19] if kind == 6 else 0
+        # Screen meshes animate the strength of their offset in channel 20.
+        strength = value[20] if kind == 6 else 0
         # Gravity adds (channel 0 * elapsed ticks) to the offset on each tick.
         fall += dynamics[0] * tick
-        keys.append([*appearance[0], x, y, z, travel, *rotation, fall / 100, *uv, morph, 0, 0, 0])
+        keys.append([*appearance[0], x, y, z, travel, *rotation, fall / 100, *uv, morph, strength, mix, 0])
         travel += dynamics[1]
     return keys
 
@@ -383,12 +450,15 @@ def layers(payload, skipped=None):
                         continue
                     origin = parent["origin"]
                 model, quad, frames = 0, None, 1
+                distort = False
+                second, uv_mode = None, 0
                 rect = alternate = [0, 0, 1, 1]
                 if kind == 6:
                     model = node["model"]
                     texture = node["texture"]
-                    if node["screen"] or texture in DISTORTION_TEXTURES:
-                        skip("screen distortion pass")
+                    distort, uv_mode, second = node["screen"], node["uv_mode"], node["second"]
+                    if texture is None or (uv_mode and second is None):
+                        skip("missing texture")
                         continue
                 else:
                     sprite = seq["shapes"][raw[228] if kind == 5 else raw[229]]
@@ -399,6 +469,10 @@ def layers(payload, skipped=None):
                     quad = list(sprite["vertices"])
                     texture = sprite["texture"]
                 life = duration + tracks["life_extra"]
+                # Byte 32 fades the layer against the scene depth (PPU 0x5947c0): over 1 m
+                # when 1, over the distance whose inverse per cm is at 40 otherwise.
+                fade = 0.01 if raw[32] == 1 else struct.unpack_from(">f", raw, 40)[0]
+                soft = round(1 / (100 * fade), 4) if raw[32] and fade > 0 else 0
                 persistent = kind == 6 and tracks["looping"]
                 # Immortal particles accumulate until the node limit.
                 amount = count if persistent else min(count, math.ceil(rate * life))
@@ -411,7 +485,7 @@ def layers(payload, skipped=None):
                     skip(str(error))
                     continue
                 yield dict(effect=number, node=j, kind=kind, group=group, model=model, quad=quad,
-                           texture=texture, frames=frames, rect=rect, alternate=alternate,
+                           texture=texture, soft=soft, second=second, uv_mode=uv_mode, frames=frames, rect=rect, alternate=alternate,
                            position=origin["position"] if origin else [0, 0, 0],
                            rotation=origin["rotation"] if origin else [0, 0, 0],
                            emitter=shape, parent=parent, keys=animation_keys(node),
@@ -421,7 +495,7 @@ def layers(payload, skipped=None):
                            blend=blend, priority=tracks["priority"], blend_bytes=tracks["blend"],
                            billboard=tracks["billboard"] if kind != 4 else 1, axes=tracks["axes"] & 7,
                            align=tracks["align"] if kind != 6 else 0,
-                           loop=tracks["loop"], persistent=persistent, spawn=tracks["spawn"])
+                           loop=tracks["loop"], persistent=persistent, distort=distort, spawn=tracks["spawn"])
 
 
 def basis(rotation):
@@ -476,43 +550,158 @@ def shader_parameters(item):
         flip=item["spawn"]["flip"], uv_flip=item["spawn"]["uv_flip"],
         scale_first=str(item["spawn"]["scale_first"]).lower(),
         is_mesh=str(item["kind"] == 6).lower(), morph=str(item["morph"]).lower(),
-        sky=str(item["kind"] == 4).lower(), persistent=str(item["persistent"]).lower(),
+        points=str(item["kind"] == 4).lower(), persistent=str(item["persistent"]).lower(),
         loop_range=vector([min(v, item["duration"]) for v in item["loop"]]))
     if item["parent"]:
         # Replay the births of the parent layer, which uses this seed.
         params.update(burst=item["parent"]["burst"],
                       parent_seed=item["effect"] * 256 + item["parent"]["seed_node"],
                       **emitter_parameters(item["parent"]["emitter"], "parent_"))
+    if item["uv_mode"]:
+        params["uv_mode"] = item["uv_mode"]
+    if item["soft"]:
+        params["soft_distance"] = item["soft"]
     return params
 
 
-def emitter_reach(shape):
+def angle_samples(offset, width):
+    """Return the angles where a trigonometric range can reach its extremes."""
+    low, high = sorted((offset - width / 2, offset + width / 2))
+    step = math.pi / 4
+    return [low, high, *(i * step for i in range(math.ceil(low / step), math.floor(high / step) + 1))]
+
+
+def spherical(pitch, yaw):
+    return math.cos(pitch) * math.sin(yaw), -math.sin(pitch), math.cos(pitch) * math.cos(yaw)
+
+
+def box(points):
+    axes = list(zip(*points))
+    return [min(a) for a in axes], [max(a) for a in axes]
+
+
+def add_boxes(a, b):
+    return [x + y for x, y in zip(a[0], b[0])], [x + y for x, y in zip(a[1], b[1])]
+
+
+def spawn_points(shape):
+    """Sample the birth positions of an emitter, in metres."""
     values = shape["values"] if shape else [0] * 13
-    mode = shape["scale_mode"] if shape else 0
-    return (values[0] + values[1]) / 100 * max(1, *map(abs, scale_axes(mode, values[2:5])))
+    scale = scale_axes(shape["scale_mode"] if shape else 0, values[2:5])
+    points = []
+    for pitch in angle_samples(values[5], values[7]):
+        for yaw in angle_samples(values[6], values[8]):
+            outward = spherical(pitch, yaw)
+            for radius in (values[0] / 100, (values[0] + values[1]) / 100):
+                point = [o * radius * s for o, s in zip(outward, scale)]
+                points.append((point, outward, (pitch, yaw)))
+    return points
 
 
-def bounds(item, keys):
-    """Return a conservative half extent in metres around the emitter."""
-    reach = emitter_reach(item["emitter"])
+def headings(shape, births):
+    """Sample the velocity directions of an emitter, as in the shader."""
+    mode = shape["direction_mode"] if shape else 3
+    if mode == 0:
+        return [[v / math.hypot(*p) for v in p] if math.hypot(*p) > 0 else outward for p, outward, _ in births]
+    if mode not in (1, 2):
+        return [(0, 0, 1)]
+    values = shape["values"]
+    bases = [(0, 0)] if mode == 1 else {angles for *_, angles in births}
+    return [spherical(pitch, yaw) for a, b in bases
+            for pitch in angle_samples(a + values[9], values[11])
+            for yaw in angle_samples(b + values[10], values[12])]
+
+
+def geometry_box(item, keys, vertices):
+    """Return the extent of one particle around its position, in node axes."""
+    spawn = item["spawn"]
+    extra = expand_axes(spawn["scale_mode"], (0, 1, 2))
+    low, high = [], []
+    for axis in range(3):
+        grown = spawn["scale"][extra[axis]]
+        low.append(min(k[4 + axis] for k in keys) + min(grown, 0))
+        high.append(max(k[4 + axis] for k in keys) + max(grown, 0))
+    largest = [max(abs(a), abs(b)) for a, b in zip(low, high)]
+    if item["kind"] != 6:
+        corners = [item["quad"][i:i + 3] for i in range(0, 12, 3)]
+        radius = max(math.hypot(*c) for c in corners) / 100 * max(largest)
+        return [-radius] * 3, [radius] * 3
+    turns = any(spawn["rotation"]) or any(k[8 + i] for k in keys for i in range(3) if item["axes"] >> i & 1)
+    if turns or item["billboard"] == 1:
+        radius = max(math.hypot(*(v[i] * largest[i] for i in range(3))) for v in vertices) / 100
+        return [-radius] * 3, [radius] * 3
+    return box([v[i] * s[i] / 100 for i in range(3)] for v in vertices for s in (low, high))
+
+
+def bounds(item, keys, vertices=()):
+    """Return the box swept by a layer, in the axes of its node and in metres."""
+    births = spawn_points(item["emitter"])
+    result = box(p for p, *_ in births)
+    travel = [k[7] for k in keys]
+    speeds = item["speed"] / 100, (item["speed"] + item["speed_range"]) / 100
+    reach = [t * v for t in (min(travel), max(travel)) for v in speeds]
+    result = add_boxes(result, box([v * r for v in d] for d in headings(item["emitter"], births) for r in reach))
     if item["parent"]:
-        reach += emitter_reach(item["parent"]["emitter"])
-    travel = max(abs(k[7]) for k in keys) * (abs(item["speed"]) + abs(item["speed_range"])) / 100
-    fall = max(abs(k[11]) for k in keys)
-    size = max(map(abs, item["quad"])) / 100 if item["quad"] else 8
-    scale = max(abs(v) for k in keys for v in k[4:7]) + max(map(abs, item["spawn"]["scale"]))
-    return reach + travel + fall + size * scale * 1.5
+        result = add_boxes(result, box(p for p, *_ in spawn_points(item["parent"]["emitter"])))
+    # Gravity follows the world Y axis, which is the second row of the node basis.
+    up = basis(item["rotation"])[1]
+    result = add_boxes(result, box([u * k[11] for u in up] for k in keys))
+    result = add_boxes(result, geometry_box(item, keys, vertices))
+    margin = 0.05
+    return [v - margin for v in result[0]], [v + margin for v in result[1]]
+
+
+def place(item, keys, models, morph_pairs):
+    """Set the node transform, pivot and box of a layer."""
+    rows = basis(item["rotation"])
+    if item["kind"] == 4:
+        # The camera carries these points: the shader adds the emitter offset there, and
+        # the box covers the whole placement group.
+        radius = sum(v ** 2 for v in item["group"]["extent"]) ** 0.5 / 100
+        item.update(rows=rows, pivot=[-v / 100 for v in item["position"]], origin=[v / 100 for v in item["group"]["center"]],
+                    low=[-radius] * 3, high=[radius] * 3)
+        return
+    vertices = []
+    if item["kind"] == 6:
+        key = str(item["model"])
+        vertices = list(models[key]["vertices"])
+        if key in morph_pairs:
+            vertices += models[str(morph_pairs[key])]["vertices"]
+    low, high = bounds(item, keys, vertices)
+    pivot = [0, 0, 0]
+    # Some meshes are authored far from their node: move the origin onto them.
+    if item["kind"] == 6 and not all(a <= 0 <= b for a, b in zip(low, high)):
+        pivot = [round((a + b) / 2, 4) for a, b in zip(low, high)]
+    origin = [p / 100 + sum(v * c for v, c in zip(row, pivot)) for p, row in zip(item["position"], rows)]
+    item.update(rows=rows, pivot=pivot, origin=origin,
+                low=[a - p for a, p in zip(low, pivot)], high=[b - p for b, p in zip(high, pivot)])
+
+
+def effect_center(items):
+    """Return the middle of the layers of one sequence."""
+    points = []
+    for item in items:
+        if item["kind"] == 4:
+            points.append(item["origin"])
+            continue
+        for corner in range(8):
+            local = [item["high" if corner >> i & 1 else "low"][i] for i in range(3)]
+            points.append([o + sum(r * v for r, v in zip(row, local))
+                           for o, row in zip(item["origin"], item["rows"])])
+    low, high = box(points)
+    return [round((a + b) / 2, 4) for a, b in zip(low, high)]
 
 
 def convert(source, stage, godot):
     payload = json.loads((source / "source.json").read_text())
-    destination = MapProfile(int(payload["map"])).target
+    destination = Path(payload["target"])
     target = stage / destination
     target.mkdir(parents=True, exist_ok=True)
     (stage / "project.godot").write_text("config_version=5\n")
     skipped = []
     items = list(layers(payload, skipped))
-    rows, textures, quads = [], sorted({item["texture"] for item in items}), []
+    textures = {item["texture"] for item in items} | {item["second"] for item in items}
+    rows, textures, quads = [], sorted(textures - {None}), []
     for item in items:
         keys = item.pop("keys")
         if keys not in rows:
@@ -538,6 +727,11 @@ def convert(source, stage, godot):
     (stage / "job.json").write_text(json.dumps(job, allow_nan=False))
     subprocess.run([godot, "--headless", "--path", stage, "--log-file", stage / "bake.log", "--script", HERE / "bake_map_vfx.gd"],
                    check=True, timeout=90)
+    for item in items:
+        place(item, rows[item["row"]], payload["models"], payload["morph_pairs"])
+    # Scripts place one-shot sequences: keep their nodes on the source origin.
+    centers = {effect: [0, 0, 0] if payload["one_shot"] else effect_center([i for i in items if i["effect"] == effect])
+               for effect in {i["effect"] for i in items}}
     header = ["[gd_scene format=3]"]
     body = ['[node name="MapEffects" type="Node3D"]']
     resources = []
@@ -550,40 +744,59 @@ def convert(source, stage, godot):
 
     shader = (HERE.parents[1] / "godot/utility/map_vfx.gdshader").read_text()
     # Alpha blended matter receives the scene lighting. A sequence with additive glows is a
-    # light source (fire), so all of its layers stay emissive, like the sky.
+    # light source (fire), so all of its layers stay emissive, like the point sprites.
     glowing = {item["effect"] for item in items if item["blend"] == "add"}
     for item in items:
-        item["lit"] = item["blend"] == "mix" and item["kind"] != 4 and item["effect"] not in glowing
-        item["shader"] = "lit" if item["lit"] else item["blend"]
+        item["lit"] = (item["blend"] == "mix" and item["kind"] != 4 and item["effect"] not in glowing
+                       and not item["distort"])
+        item["shader"] = "distort" if item["distort"] else "lit" if item["lit"] else item["blend"]
+        # Only soft layers read the depth buffer.
+        if item["soft"]:
+            item["shader"] += "_soft"
     for name in sorted({item["shader"] for item in items}):
+        output, (name, _, soft) = name, name.partition("_")
         code = shader.replace("blend_mix", "blend_add" if name == "add" else "blend_mix")
         if name == "add":
             code = code.replace("const bool ADDITIVE = false;", "const bool ADDITIVE = true;")
             # Fog would tint the whole quad of an additive sprite, not only its light.
             code = code.replace("unshaded, ", "unshaded, fog_disabled, ")
+        if name == "distort":
+            # The copied screen already contains the fog.
+            code = code.replace("unshaded, ", "unshaded, fog_disabled, ")
+            code = code.replace("shader_type spatial;\n", "shader_type spatial;\n#define DISTORT\n")
         if name == "lit":
             code = code.replace("unshaded, ", "specular_disabled, ").replace("shadows_disabled, ", "")
-        (target / f"{name}.gdshader").write_text(code)
-        external(name, "Shader", "gdshader")
+        if soft:
+            code = code.replace("shader_type spatial;\n", "shader_type spatial;\n#define SOFT\n")
+        (target / f"{output}.gdshader").write_text(code)
+        external(output, "Shader", "gdshader")
     external("tracks", "Texture2D")
     for key in textures:
         external(f"texture_{key}", "Texture2D")
     for name in sorted({item["mesh"] for item in items}):
         external(name, "ArrayMesh")
-    materials, batches = {}, set()
+    materials, batches = {}, {}
     seen = set()
     for group in payload["groups"]:
         for effect in group["effects"]:
             if effect in seen:
                 raise ValueError(f"Repeated placement of effect {effect} requires a placement adapter")
             seen.add(effect)
+            center = ", ".join(f"{v:.8g}" for v in centers.get(effect, [0, 0, 0]))
             body.extend([f'[node name="Effect{effect}" type="Node3D" parent="."]',
+                         f'transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, {center})',
                          f'metadata/center_cm = {vector(group["center"])}',
                          f'metadata/extent_cm = {vector(group["extent"])}'])
     for item in items:
         effect, count = item["effect"], item["count"]
         params = dict(atlas=f'ExtResource("texture_{item["texture"]}")', tracks='ExtResource("tracks")',
                       seed=effect * 256 + item["node"], **shader_parameters(item))
+        if item["second"] is not None:
+            # Offsets are read as raw values, blended colours as sRGB.
+            sampler = "warp" if item["uv_mode"] == 3 else "atlas2"
+            params[sampler] = f'ExtResource("texture_{item["second"]}")'
+        if any(item["pivot"]):
+            params["pivot"] = vector(item["pivot"])
         signature = (item["shader"], item["priority"], *params.values())
         if signature not in materials:
             name = f"material_{len(materials)}"
@@ -591,32 +804,51 @@ def convert(source, stage, godot):
             resources.extend([f'[sub_resource type="ShaderMaterial" id="{name}"]',
                               f'shader = ExtResource("{item["shader"]}")',
                               # The SQB draw pass orders the layers of one sequence (PPU 0x5785f8).
-                              f'render_priority = {item["priority"]}'])
+                              # Godot copies the screen before transparent objects: draw the
+                              # offset first so that it does not hide the flame behind it.
+                              f'render_priority = {-1 if item["distort"] else item["priority"]}'])
             resources.extend(f"shader_parameter/{k} = {v}" for k, v in params.items())
-        batch = f"batch_{item['mesh']}_{count}"
-        if batch not in batches:
-            batches.add(batch)
+        origin = [v - c for v, c in zip(item["origin"], centers[effect])]
+        flat = [v for r in item["rows"] for v in r] + origin
+        size = [b - a for a, b in zip(item["low"], item["high"])]
+        # The editor and the culling both read the box of the MultiMesh.
+        swept = f'AABB({", ".join(f"{v:.6g}" for v in item["low"] + size)})'
+        key = item["mesh"], count, swept
+        if key not in batches:
+            batch = batches[key] = f"batch_{len(batches)}"
             buffer = ", ".join(["1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0"] * count)
             resources.extend([f'[sub_resource type="MultiMesh" id="{batch}"]',
                               'transform_format = 1', f'mesh = ExtResource("{item["mesh"]}")',
-                              f'instance_count = {count}', f'buffer = PackedFloat32Array({buffer})'])
-        origin = [v / 100 for v in item["position"]]
-        rows_ = basis(item["rotation"])
-        extent = bounds(item, rows[item["row"]])
-        if item["kind"] == 4:
-            extent = sum(v ** 2 for v in item["group"]["extent"]) ** 0.5 / 100
-            origin = [v / 100 for v in item["group"]["center"]]
-        flat = [v for r in rows_ for v in r] + origin
+                              f'instance_count = {count}', f'buffer = PackedFloat32Array({buffer})',
+                              f'custom_aabb = {swept}'])
         body.extend([f'[node name="Layer{item["node"]}" type="MultiMeshInstance3D" parent="Effect{effect}"]',
                      'transform = Transform3D(' + ", ".join(f"{v:.8g}" for v in flat) + ")",
                      'cast_shadow = 0',
                      # Moving particles sample the light probes instead of a lightmap.
                      *(['gi_mode = 2'] if item["lit"] else []),
-                     f'custom_aabb = AABB({-extent:.6g}, {-extent:.6g}, {-extent:.6g}, '
-                     f'{2 * extent:.6g}, {2 * extent:.6g}, {2 * extent:.6g})',
                      f'metadata/sqb_blend = {vector(item["blend_bytes"])}',
                      f'material_override = SubResource("{materials[signature]}")',
-                     f'multimesh = SubResource("{batch}")'])
+                     f'multimesh = SubResource("{batches[key]}")'])
+    if payload["water"]:
+        points = [point for triangle in payload["water"] for point in triangle]
+        low, high = box(points)
+        middle = [(a + b) / 2 for a, b in zip(low, high)]
+        # Reach the floor of the pool and the feet standing above the surface.
+        size = [high[0] - low[0], high[1] - low[1] + 3, high[2] - low[2]]
+        script = "res://majin_utility/majin_water_area.gd"
+        header.extend([f'[ext_resource type="Script" path="{script}" id="water_script"]',
+                       f'[ext_resource type="PackedScene" path="res://{destination.as_posix()}/water_splash/effects.tscn"'
+                       ' id="water_splash"]'])
+        resources.extend(['[sub_resource type="BoxShape3D" id="water_shape"]', f'size = {vector(size)}'])
+        flat = ", ".join(f"{v:.8g}" for point in points for v in point)
+        body.extend(['[node name="Water" type="Area3D" parent="."]',
+                     'collision_layer = 0', 'collision_mask = 4294967295', 'monitorable = false',
+                     'script = ExtResource("water_script")',
+                     f'triangles = PackedVector3Array({flat})',
+                     'splashes = ExtResource("water_splash")',
+                     '[node name="Shape" type="CollisionShape3D" parent="Water"]',
+                     f'transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, {", ".join(f"{v:.8g}" for v in middle)})',
+                     'shape = SubResource("water_shape")'])
     (target / "effects.tscn").write_text("\n".join(header + resources + body) + "\n")
     (source / "skipped.json").write_text(json.dumps(skipped, indent=2) + "\n")
     for item in skipped:
@@ -648,6 +880,14 @@ def integrate_scene(scene, profile, parent):
 
 def run(profile, root, out, godot, project=None, scene_path=None, parent=None, prepare=None):
     extract(root, out, profile)
+    splash_out = None
+    if json.loads((out / "source.json").read_text())["water"]:
+        archive = root / "package/PS3_GAME/USRDIR/finalizedPS3/KB/package/static.pak"
+        table = next(data for name, _, data in indexed_resources(archive.read_bytes())
+                     if name == "KB/effect/footEffect")
+        splash_out = out / "water_splash"
+        extract(root, splash_out, SplashProfile(profile.number, profile.target / "water_splash"),
+                [foot_effects(table, **WATER_STEP)])
     if project is None:
         return
     if scene_path:
@@ -658,12 +898,18 @@ def run(profile, root, out, godot, project=None, scene_path=None, parent=None, p
         updated = integrate_scene(prepare(original) if prepare else original, profile, parent)
     with tempfile.TemporaryDirectory() as folder:
         stage = Path(folder)
+        if splash_out:
+            convert(splash_out, stage, godot)
         convert(out, stage, godot)
         installed = project / profile.target
         built = stage / profile.target
-        for old in installed.glob("*") if installed.is_dir() else []:
+        if splash_out:
+            utility = project / "majin_utility"
+            utility.mkdir(exist_ok=True)
+            shutil.copy(HERE.parents[1] / "godot/utility/majin_water_area.gd", utility)
+        for old in installed.rglob("*") if installed.is_dir() else []:
             # Godot owns the .uid sidecars of the files that are still generated.
-            if old.suffix in (".res", ".gdshader", ".tscn") and not (built / old.name).exists():
+            if old.suffix in (".res", ".gdshader", ".tscn") and not (built / old.relative_to(installed)).exists():
                 old.unlink()
                 old.with_name(old.name + ".uid").unlink(missing_ok=True)
         shutil.copytree(built, installed, dirs_exist_ok=True)
