@@ -47,9 +47,13 @@ var _silenced := false
 func _ready() -> void:
 	_voice.name = "Voice"
 	# Heard from the camera, a few metres behind the hero: soft next to the animal
-	# (about -8 dB), faint at stop_radius (about -27 dB) and muffled by distance.
+	# (about -8 dB) and faint at stop_radius (about -27 dB).
 	_voice.unit_size = 2.0
 	_voice.max_distance = 25.0
+	# The animal is speaking: keep its voice clear, without the distance filter.
+	_voice.attenuation_filter_cutoff_hz = 20500.0
+	# The project halves the panning by default. Restore it to place the speaker.
+	_voice.panning_strength = 2.0
 	add_child(_voice)
 	_voice.finished.connect(_on_voice_finished)
 	add_child(_caption)
