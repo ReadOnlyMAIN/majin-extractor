@@ -816,7 +816,13 @@ def write_godot_material_assets(
         chr300 = asset_kind == "character" and any(
             slot.startswith("chr300_") for slot in material.get("texture_slots", []) if slot
         )
-        if chr300:
+        # Hair is tuned by eye to look dry. The console reads its sphere map as
+        # vector data (added as a colour, it leaves a silver patch), and the Phong
+        # exponent converts to a roughness which makes the strands look wet.
+        hair = asset_kind == "character" and re.search(
+            r"hair|hear|heir", str(material.get("name", "")), re.IGNORECASE
+        )
+        if chr300 or hair:
             uniforms.pop("env_sphere_texture", None)
         asset = blend_assets.get(int(material["index"]))
         use_blend = bool(asset)
@@ -861,6 +867,8 @@ def write_godot_material_assets(
                                else roughness),
             "specular": float(estimate.get("specular", 0.5)),
         }
+        if hair:
+            scalars.update(roughness=0.8 if roughness is None else float(roughness), specular=0.1)
         diffuse = list(estimate.get("diffuse") or [1.0, 1.0, 1.0])[:3]
         while len(diffuse) < 3:
             diffuse.append(1.0)

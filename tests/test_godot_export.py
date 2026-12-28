@@ -129,6 +129,19 @@ class GodotExportTests(unittest.TestCase):
             tres = (out / bindings[0]['material_resource']).read_text()
             self.assertIn('shader_parameter/mat_param1 = Vector4(0.5, 0, 1, -1)', tres)
 
+    def test_character_hair_drops_the_vector_sphere_map(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            textures = [dict(role='matcap', output='textures/f.png')]
+            materials = [dict(index=0, name='hear', textures=textures),
+                         dict(index=1, name='metal', textures=textures)]
+            result = write_godot_material_assets(out, materials, {}, asset_kind='character')
+            hair, metal = json.loads((out / result['manifest']).read_text())['materials']
+            self.assertNotIn('env_sphere_texture', hair['uniforms'])
+            self.assertIn('env_sphere_texture', metal['uniforms'])
+            tres = (out / hair['material_resource']).read_text()
+            self.assertIn('roughness = 0.8', tres)
+
     def _triangle(self, vertices, material_index, positions):
         base = len(vertices)
         for position in positions:
